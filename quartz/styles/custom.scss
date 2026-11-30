@@ -5,6 +5,16 @@ article {
     scroll-behavior: auto !important;
 }
 
+/* Скрываем стрелочки сворачивания заголовков Obsidian во всех заметках */
+.heading-collapse-indicator,
+.svg-icon.right-triangle {
+    display: none !important;
+    width: 0 !important;
+    height: 0 !important;
+    visibility: hidden !important;
+    pointer-events: none !important;
+}
+
 /* Исправление верстки списка папок */
 .page-listing {
     .section-ul {
