@@ -302,6 +302,17 @@ function initCharacterGallery() {
       while (current && !isHeadingEl(current)) {
         if (current.classList.contains("npc-grid")) break;
 
+        // Extract any description paragraphs inside current container (e.g. <div class="el-p"><p><em>Desc</em></p>...</div>)
+        const paragraphs = Array.from(current.matches("p") ? [current] : current.querySelectorAll("p"));
+        paragraphs.forEach(p => {
+          if (!p.querySelector(".lightbox-wrapper, .internal-embed, img")) {
+            const txt = p.textContent.trim();
+            if (txt.length > 0) {
+              descEls.push(p);
+            }
+          }
+        });
+
         let imgWrappers = [];
         if (current.matches(".lightbox-wrapper, .internal-embed, img")) {
           imgWrappers = [current];
@@ -317,12 +328,8 @@ function initCharacterGallery() {
           const text = current.textContent.trim();
           if (text.length === 0 && current.children.length === 0) {
             elementsToRemove.push(current);
-          } else if (text.length > 0) {
-            const p = current.matches("p") ? current : (current.querySelector("p") || current);
-            descEls.push(p);
-            if (p !== current) {
-              elementsToRemove.push(current);
-            }
+          } else if (text.length > 0 && paragraphs.length === 0) {
+            descEls.push(current);
           }
         }
 
@@ -464,6 +471,7 @@ function initCharacterGallery() {
 
       const anchor = h.querySelector("a[role='anchor']");
       if (anchor) anchor.remove();
+      h.querySelectorAll(".heading-collapse-indicator, .svg-icon, .right-triangle").forEach(el => el.remove());
 
       card.appendChild(h);
 
