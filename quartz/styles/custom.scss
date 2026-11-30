@@ -76,6 +76,40 @@ ul.toc-content:not(.collapsed) {
     max-height: calc(100dvh - 6rem) !important;
 }
 
+// Поднимаем левую панель/шапку над контентом (без !important, чтобы поиск мог ставить 9999)
+.page > #quartz-body .sidebar.left {
+    z-index: 100;
+}
+
+// Мобильные фиксы: шапка/меню поверх контента и свободный скролл через длинное оглавление
+@media all and (max-width: 800px) {
+    .page > #quartz-body .sidebar.left:has(.explorer) {
+        z-index: 100;
+        margin: 0 -1rem;
+        padding: 1rem;
+    }
+
+    .page > #quartz-body .sidebar.left .explorer .explorer-content {
+        padding: 4rem 1rem 2rem 1rem;
+    }
+
+    div.toc,
+    .toc {
+        overflow-y: visible !important;
+        max-height: none !important;
+    }
+
+    ul.toc-content:not(.collapsed),
+    ul.toc-content.overflow {
+        overflow-y: visible !important;
+        max-height: none !important;
+        overscroll-behavior: auto !important;
+        touch-action: auto !important;
+        mask-image: none !important;
+        -webkit-mask-image: none !important;
+    }
+}
+
 // Компактные стили списка TOC
 .toc ul,
 .toc ol {
@@ -337,6 +371,7 @@ img[alt*="grid"],
     transition: transform 0.25s ease, box-shadow 0.25s ease, border-color 0.25s ease !important;
     text-align: center !important;
     position: relative !important;
+    isolation: isolate !important;
     box-sizing: border-box !important;
     margin-bottom: 0 !important;
 
@@ -640,6 +675,7 @@ img[alt*="grid"],
     transition: transform 0.28s ease, box-shadow 0.28s ease, border-color 0.28s ease, opacity 0.28s ease, filter 0.28s ease !important;
     text-align: center !important;
     position: relative !important;
+    isolation: isolate !important;
     box-sizing: border-box !important;
 
     &:hover {
