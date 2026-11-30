@@ -258,6 +258,208 @@ function addGlobalPageResources(ctx: BuildCtx, componentResources: ComponentReso
     `)
   }
 
+  // D&D Character Gallery (NPCs and Player Characters)
+  componentResources.afterDOMLoaded.push(`
+function initCharacterGallery() {
+  const articles = document.querySelectorAll("article.npc-gallery, article.pc-gallery");
+  if (articles.length === 0) return;
+
+  articles.forEach(article => {
+    const isPC = article.classList.contains("pc-gallery");
+    const headingSelector = isPC ? "h2, h3" : "h3";
+    const headings = Array.from(article.querySelectorAll(headingSelector));
+    if (headings.length === 0) return;
+
+    headings.forEach(h => {
+      if (h.closest(".npc-card")) return;
+
+      const items = [];
+      const elementsToRemove = [];
+      const descEls = [];
+
+      let current = h.nextElementSibling;
+      while (current && !["H1", "H2", "H3", "H4", "H5", "H6"].includes(current.tagName)) {
+        if (current.classList.contains("npc-grid")) break;
+
+        let imgWrappers = [];
+        if (current.matches(".lightbox-wrapper, .internal-embed, img")) {
+          imgWrappers = [current];
+        } else {
+          const found = Array.from(current.querySelectorAll(".lightbox-wrapper, .internal-embed, img"));
+          imgWrappers = found.filter(el => !(el.tagName === "IMG" && el.closest(".lightbox-wrapper, .internal-embed")));
+        }
+
+        if (imgWrappers.length > 0) {
+          items.push(...imgWrappers);
+          if (!imgWrappers.includes(current)) {
+            elementsToRemove.push(current);
+          }
+        } else {
+          const text = current.textContent.trim();
+          if (text.length === 0 && current.children.length === 0) {
+            elementsToRemove.push(current);
+          } else if (text.length > 0) {
+            descEls.push(current);
+          }
+        }
+
+        current = current.nextElementSibling;
+      }
+
+      if (items.length === 0) return;
+
+      elementsToRemove.forEach(el => {
+        if (el && el.parentNode) el.remove();
+      });
+
+      let grid = h.previousElementSibling;
+      if (!grid || !grid.classList.contains("npc-grid")) {
+        grid = document.createElement("div");
+        grid.className = "npc-grid";
+        h.parentNode.insertBefore(grid, h);
+      }
+
+      const card = document.createElement("div");
+      card.className = "npc-card";
+
+      // Detect if in resting section (e.g. #адыхают) or companion section (e.g. #спутники)
+      let isResting = false;
+      let isCompanion = false;
+      if (isPC) {
+        let prev = grid.previousElementSibling;
+        while (prev) {
+          if (prev.tagName === "H1" || prev.tagName === "H2") {
+            const id = (prev.id || "").toLowerCase();
+            const txt = (prev.textContent || "").toLowerCase();
+            if (id.includes("адыха") || id.includes("отдыха") || id.includes("запас") || txt.includes("адыха") || txt.includes("отдыха") || txt.includes("запас") || id.includes("reserve") || id.includes("rest")) {
+              isResting = true;
+            }
+            if (id.includes("спутник") || txt.includes("спутник") || id.includes("companion") || id.includes("familiar") || txt.includes("фамильяр") || txt.includes("питомец")) {
+              isCompanion = true;
+            }
+            break;
+          }
+          prev = prev.previousElementSibling;
+        }
+      }
+
+      if (isCompanion) {
+        grid.classList.add("companion-grid");
+        card.classList.add("pc-companion");
+      }
+
+      if (isResting) {
+        card.classList.add("pc-resting");
+      }
+
+      // Detect dead status (strike-through ~~name~~, <del>, <s>, or death keywords)
+      let isDead = false;
+      if (h.querySelector("del, s") || h.textContent.includes("~~") || h.textContent.includes("💀")) {
+        isDead = true;
+      } else if (descEls.some(el => el.querySelector("del, s") || el.textContent.includes("~~") || el.textContent.toLowerCase().includes("погиб") || el.textContent.toLowerCase().includes("мертв") || el.textContent.toLowerCase().includes("мёртв"))) {
+        isDead = true;
+      }
+
+      if (isDead) {
+        card.classList.add("is-dead");
+        // Remove strikethrough tags so title remains clean and not crossed out
+        h.querySelectorAll("del, s").forEach(del => {
+          del.replaceWith(...del.childNodes);
+        });
+        if (h.innerHTML.includes("~~")) {
+          h.innerHTML = h.innerHTML.replace(/~~(.*?)~~/g, "$1");
+        }
+      }
+
+      if (items.length === 1) {
+        const portraitBox = document.createElement("div");
+        portraitBox.className = "npc-portrait";
+        portraitBox.appendChild(items[0]);
+        card.appendChild(portraitBox);
+      } else {
+        const carousel = document.createElement("div");
+        carousel.className = "npc-carousel";
+
+        items.forEach((item, idx) => {
+          item.classList.add("carousel-slide");
+          if (idx === 0) {
+            item.classList.add("active");
+          } else {
+            item.classList.remove("active");
+          }
+          carousel.appendChild(item);
+        });
+
+        let currentIdx = 0;
+
+        const controls = document.createElement("div");
+        controls.className = "carousel-controls";
+
+        const prevBtn = document.createElement("button");
+        prevBtn.className = "carousel-arrow prev";
+        prevBtn.innerHTML = "&#8249;";
+        prevBtn.setAttribute("type", "button");
+        prevBtn.setAttribute("aria-label", "Предыдущее");
+
+        const badge = document.createElement("span");
+        badge.className = "carousel-badge";
+        badge.textContent = "1 / " + items.length;
+
+        const nextBtn = document.createElement("button");
+        nextBtn.className = "carousel-arrow next";
+        nextBtn.innerHTML = "&#8250;";
+        nextBtn.setAttribute("type", "button");
+        nextBtn.setAttribute("aria-label", "Следующее");
+
+        function updateSlide(newIdx) {
+          items[currentIdx].classList.remove("active");
+          currentIdx = (newIdx + items.length) % items.length;
+          items[currentIdx].classList.add("active");
+          badge.textContent = (currentIdx + 1) + " / " + items.length;
+        }
+
+        prevBtn.addEventListener("click", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          updateSlide(currentIdx - 1);
+        });
+
+        nextBtn.addEventListener("click", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          updateSlide(currentIdx + 1);
+        });
+
+        controls.appendChild(prevBtn);
+        controls.appendChild(badge);
+        controls.appendChild(nextBtn);
+
+        carousel.appendChild(controls);
+        card.appendChild(carousel);
+      }
+
+      const anchor = h.querySelector("a[role='anchor']");
+      if (anchor) anchor.remove();
+
+      card.appendChild(h);
+
+      descEls.forEach(el => {
+        el.className = "npc-desc";
+        card.appendChild(el);
+      });
+
+      grid.appendChild(card);
+    });
+  });
+}
+
+document.addEventListener("DOMContentLoaded", initCharacterGallery);
+document.addEventListener("nav", initCharacterGallery);
+if (document.readyState !== "loading") {
+  initCharacterGallery();
+}
+`)
+
   if (cfg.enableSPA) {
     componentResources.afterDOMLoaded.push(spaRouterScript)
   } else {

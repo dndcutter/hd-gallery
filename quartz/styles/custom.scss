@@ -278,3 +278,596 @@ img[alt*="grid"],
     }
   }
 }
+
+/* ============================================================
+   NPC GALLERY (D&D Cards Grid)
+   Активируется через: cssclasses: [npc-gallery]
+   ============================================================ */
+
+.npc-gallery {
+  /* 3. Скрываем кнопки копирования / якорные ссылки заголовков для идеального центрирования */
+  a[role="anchor"],
+  h1 > a[role="anchor"],
+  h2 > a[role="anchor"],
+  h3 > a[role="anchor"],
+  h4 > a[role="anchor"],
+  [id] > a[href^="#"] {
+    display: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    width: 0 !important;
+    height: 0 !important;
+    pointer-events: none !important;
+  }
+
+  /* Сетка карточек (автоматическая .npc-grid или ul) */
+  .npc-grid,
+  ul {
+    display: grid !important;
+    grid-template-columns: repeat(auto-fill, minmax(215px, 1fr)) !important;
+    gap: 1.5rem !important;
+    list-style: none !important;
+    padding: 4px 6px !important;
+    margin: 1.5rem 0 2.5rem 0 !important;
+    box-sizing: border-box !important;
+    width: 100% !important;
+  }
+
+  /* Сама карточка NPC */
+  .npc-card,
+  ul > li {
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: center !important;
+    background: var(--light) !important;
+    border: 1.5px solid var(--manor-gold-soft) !important;
+    border-radius: 12px !important;
+    padding: 0.85rem !important;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.08) !important;
+    transition: transform 0.25s ease, box-shadow 0.25s ease, border-color 0.25s ease !important;
+    text-align: center !important;
+    position: relative !important;
+    box-sizing: border-box !important;
+    margin-bottom: 0 !important;
+
+    &:hover {
+      transform: translateY(-4px) !important;
+      border-color: var(--manor-gold) !important;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18), 0 0 12px var(--manor-gold-soft) !important;
+    }
+  }
+
+  /* Тёмная тема */
+  :root[saved-theme="dark"] & .npc-card,
+  :root[saved-theme="dark"] & ul > li,
+  .theme-dark & .npc-card,
+  .theme-dark & ul > li {
+    background: rgba(23, 13, 8, 0.85) !important;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45) !important;
+  }
+
+  /* Контейнер портрета */
+  .npc-portrait,
+  .npc-carousel,
+  ul > li .lightbox-wrapper,
+  ul > li .internal-embed {
+    width: 100% !important;
+    position: relative !important;
+    display: flex !important;
+    justify-content: center !important;
+    align-items: center !important;
+    margin: 0 auto 0.75rem auto !important;
+    box-sizing: border-box !important;
+    overflow: visible !important;
+  }
+
+  .npc-portrait .lightbox-wrapper,
+  .npc-portrait .internal-embed,
+  .npc-carousel .lightbox-wrapper,
+  .npc-carousel .internal-embed {
+    width: 100% !important;
+    max-width: 100% !important;
+    box-sizing: border-box !important;
+    overflow: visible !important;
+  }
+
+  /* Изображение портрета */
+  .npc-card img,
+  ul > li img {
+    width: 100% !important;
+    max-width: 100% !important;
+    height: 260px !important;
+    object-fit: cover !important;
+    object-position: top center !important;
+    border-radius: 90px 90px 6px 6px !important; /* Готическая арка */
+    border: 1.5px solid var(--manor-gold-soft) !important;
+    margin: 0 auto !important;
+    display: block !important;
+    box-sizing: border-box !important;
+    transition: transform 0.3s ease, border-color 0.3s ease !important;
+  }
+
+  .npc-card:hover img,
+  ul > li:hover img {
+    border-color: var(--manor-gold) !important;
+  }
+
+  /* Имя персонажа */
+  .npc-card h3,
+  ul > li h3 {
+    margin: 0.2rem 0 !important;
+    font-size: 1.1rem !important;
+    color: var(--manor-red) !important;
+    letter-spacing: 0.05em !important;
+    border: none !important;
+    padding: 0 !important;
+    text-align: center !important;
+    width: 100% !important;
+  }
+
+  /* Подпись / описание */
+  .npc-card .npc-desc,
+  ul > li em,
+  ul > li p:not(:has(img)):not(:has(.lightbox-wrapper)) {
+    margin: 0 !important;
+    font-size: 0.85rem !important;
+    color: var(--manor-green) !important;
+    line-height: 1.35 !important;
+    text-align: center !important;
+  }
+
+  /* === Карусель для нескольких изображений === */
+  .npc-carousel .carousel-slide {
+    width: 100% !important;
+    display: none !important;
+  }
+
+  .npc-carousel .carousel-slide.active {
+    display: block !important;
+    animation: fadeIn 0.25s ease !important;
+  }
+
+  /* Аккуратная панель стрелок внизу изображения */
+  .npc-carousel .carousel-controls {
+    position: absolute !important;
+    bottom: 8px !important;
+    left: 50% !important;
+    transform: translateX(-50%) !important;
+    display: flex !important;
+    align-items: center !important;
+    gap: 6px !important;
+    background: rgba(23, 13, 8, 0.72) !important;
+    backdrop-filter: blur(4px) !important;
+    border: 1px solid var(--manor-gold-soft) !important;
+    border-radius: 16px !important;
+    padding: 2px 8px !important;
+    z-index: 10 !important;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35) !important;
+    user-select: none !important;
+  }
+
+  .npc-carousel .carousel-arrow {
+    background: transparent !important;
+    border: none !important;
+    color: var(--manor-gold) !important;
+    font-size: 1.25rem !important;
+    line-height: 1 !important;
+    cursor: pointer !important;
+    padding: 0 4px !important;
+    margin: 0 !important;
+    opacity: 0.75 !important;
+    transition: all 0.15s ease !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+
+    &:hover {
+      opacity: 1 !important;
+      color: #ffffff !important;
+      transform: scale(1.2) !important;
+    }
+  }
+
+  .npc-carousel .carousel-badge {
+    font-size: 0.72rem !important;
+    font-weight: 600 !important;
+    color: var(--manor-gold) !important;
+    letter-spacing: 0.05em !important;
+    padding: 0 2px !important;
+    pointer-events: none !important;
+  }
+
+  /* Статус: Погиб (зачёркнут в Markdown) */
+  .npc-card.is-dead {
+    border-color: rgba(130, 20, 25, 0.5) !important;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25) !important;
+
+    h2, h3 {
+      del, s {
+        text-decoration: none !important;
+        color: inherit !important;
+        opacity: 1 !important;
+      }
+    }
+
+    .npc-portrait img,
+    .npc-carousel img {
+      filter: grayscale(88%) contrast(1.1) brightness(0.72) !important;
+      border-color: rgba(130, 20, 25, 0.6) !important;
+      transition: filter 0.35s ease, border-color 0.35s ease !important;
+    }
+
+    .npc-portrait,
+    .npc-carousel {
+      &::after {
+        content: "" !important;
+        position: absolute !important;
+        top: 0 !important;
+        left: 0 !important;
+        width: 100% !important;
+        height: 100% !important;
+        pointer-events: none !important;
+        border-radius: 90px 90px 6px 6px !important;
+        background-image: url("/static/blood-splatter.svg") !important;
+        background-size: cover !important;
+        background-position: center !important;
+        background-repeat: no-repeat !important;
+        opacity: 0.92 !important;
+        transition: opacity 0.35s ease, transform 0.35s ease !important;
+        z-index: 6 !important;
+      }
+    }
+
+    /* Наведение курсора: кровь и обесцвечивание исчезают! */
+    &:hover {
+      border-color: var(--manor-gold) !important;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25), 0 0 14px var(--manor-gold-soft) !important;
+
+      h2, h3 {
+        del, s {
+          opacity: 1 !important;
+        }
+      }
+
+      .npc-portrait img,
+      .npc-carousel img {
+        filter: grayscale(0%) contrast(1) brightness(1) !important;
+        border-color: var(--manor-gold) !important;
+      }
+
+      .npc-portrait::after,
+      .npc-carousel::after {
+        opacity: 0 !important;
+        transform: scale(1.03) !important;
+      }
+    }
+  }
+}
+
+/* ============================================================
+   PC GALLERY (Player Characters - Heroic Grid)
+   Активируется через: cssclasses: [pc-gallery]
+   ============================================================ */
+
+.pc-gallery {
+  /* Скрываем якорные ссылки заголовков для идеального центрирования */
+  a[role="anchor"],
+  h1 > a[role="anchor"],
+  h2 > a[role="anchor"],
+  h3 > a[role="anchor"],
+  h4 > a[role="anchor"],
+  [id] > a[href^="#"] {
+    display: none !important;
+    pointer-events: none !important;
+    width: 0 !important;
+    height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  /* Сетка карточек игроков — крупнее и солиднее */
+  .npc-grid {
+    display: grid !important;
+    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)) !important;
+    gap: 1.85rem !important;
+    list-style: none !important;
+    padding: 6px 8px !important;
+    margin: 1.5rem 0 2.5rem 0 !important;
+    box-sizing: border-box !important;
+    width: 100% !important;
+  }
+
+  /* Сетка спутников — аккуратная и компактная */
+  .npc-grid.companion-grid {
+    grid-template-columns: repeat(auto-fill, minmax(190px, 230px)) !important;
+    gap: 1.25rem !important;
+
+    .npc-card {
+      padding: 0.75rem 0.75rem 0.95rem 0.75rem !important;
+      border-radius: 12px !important;
+      border-width: 1.5px !important;
+
+      img {
+        height: 210px !important;
+        border-radius: 75px 75px 6px 6px !important;
+        border-width: 1.5px !important;
+      }
+
+      h2, h3 {
+        font-size: 1.05rem !important;
+        margin: 0.25rem 0 0.1rem 0 !important;
+      }
+
+      .npc-desc {
+        font-size: 0.8rem !important;
+      }
+    }
+  }
+
+  /* Карточка игрока */
+  .npc-card {
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: center !important;
+    background: var(--light) !important;
+    border: 1.8px solid var(--manor-gold) !important;
+    border-radius: 14px !important;
+    padding: 1rem 1rem 1.15rem 1rem !important;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.1), 0 0 10px var(--manor-gold-soft) !important;
+    transition: transform 0.28s ease, box-shadow 0.28s ease, border-color 0.28s ease, opacity 0.28s ease, filter 0.28s ease !important;
+    text-align: center !important;
+    position: relative !important;
+    box-sizing: border-box !important;
+
+    &:hover {
+      transform: translateY(-5px) !important;
+      border-color: #ffd700 !important;
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.22), 0 0 16px var(--manor-gold) !important;
+    }
+  }
+
+  /* Тёмная тема */
+  :root[saved-theme="dark"] & .npc-card,
+  .theme-dark & .npc-card {
+    background: rgba(26, 14, 8, 0.9) !important;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5), 0 0 12px rgba(212, 165, 0, 0.15) !important;
+  }
+
+  /* Контейнер портрета */
+  .npc-portrait,
+  .npc-carousel {
+    width: 100% !important;
+    position: relative !important;
+    display: flex !important;
+    justify-content: center !important;
+    align-items: center !important;
+    margin: 0 auto 0.85rem auto !important;
+    box-sizing: border-box !important;
+    overflow: visible !important;
+  }
+
+  .npc-portrait .lightbox-wrapper,
+  .npc-portrait .internal-embed,
+  .npc-carousel .lightbox-wrapper,
+  .npc-carousel .internal-embed {
+    width: 100% !important;
+    max-width: 100% !important;
+    box-sizing: border-box !important;
+    overflow: visible !important;
+  }
+
+  /* Портрет игрока — увеличенный, героический */
+  .npc-card img {
+    width: 100% !important;
+    max-width: 100% !important;
+    height: 310px !important;
+    object-fit: cover !important;
+    object-position: top center !important;
+    border-radius: 110px 110px 8px 8px !important;
+    border: 1.8px solid var(--manor-gold) !important;
+    margin: 0 auto !important;
+    display: block !important;
+    box-sizing: border-box !important;
+    transition: transform 0.3s ease, border-color 0.3s ease !important;
+  }
+
+  .npc-card:hover img {
+    border-color: #ffd700 !important;
+  }
+
+  /* Имя персонажа */
+  .npc-card h2,
+  .npc-card h3 {
+    margin: 0.35rem 0 0.15rem 0 !important;
+    font-size: 1.25rem !important;
+    color: var(--manor-red) !important;
+    letter-spacing: 0.06em !important;
+    border: none !important;
+    padding: 0 !important;
+    text-align: center !important;
+    width: 100% !important;
+    font-weight: 700 !important;
+  }
+
+  /* Подпись / роль / описание */
+  .npc-card .npc-desc {
+    margin: 0.2rem 0 0 0 !important;
+    font-size: 0.88rem !important;
+    color: var(--manor-green) !important;
+    line-height: 1.35 !important;
+    text-align: center !important;
+    font-style: italic !important;
+  }
+
+  /* Бейджи статуса: "В запасе", "Спутник" */
+  .pc-status-badge {
+    display: inline-block !important;
+    margin-top: 0.45rem !important;
+    padding: 2px 10px !important;
+    font-size: 0.72rem !important;
+    font-weight: 600 !important;
+    letter-spacing: 0.05em !important;
+    text-transform: uppercase !important;
+    border-radius: 12px !important;
+    border: 1px solid var(--manor-gold-soft) !important;
+  }
+
+  .pc-status-badge.resting {
+    background: rgba(80, 80, 80, 0.28) !important;
+    color: var(--text-normal) !important;
+    border-color: rgba(160, 140, 100, 0.4) !important;
+  }
+
+  .pc-status-badge.companion {
+    background: rgba(138, 106, 0, 0.18) !important;
+    color: var(--manor-gold) !important;
+    border-color: var(--manor-gold-soft) !important;
+  }
+
+  /* Персонаж в запасе: приглушенный с винтажным эффектом */
+  .npc-card.pc-resting {
+    opacity: 0.68 !important;
+    filter: grayscale(45%) contrast(0.95) !important;
+    border-color: rgba(140, 120, 80, 0.4) !important;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15) !important;
+
+    &:hover {
+      opacity: 1 !important;
+      filter: none !important;
+      transform: translateY(-5px) !important;
+      border-color: var(--manor-gold) !important;
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.25), 0 0 16px var(--manor-gold-soft) !important;
+    }
+  }
+
+  /* Карусель (если несколько обликов у игрока) */
+  .npc-carousel .carousel-slide {
+    width: 100% !important;
+    display: none !important;
+  }
+
+  .npc-carousel .carousel-slide.active {
+    display: block !important;
+    animation: fadeIn 0.25s ease !important;
+  }
+
+  .npc-carousel .carousel-controls {
+    position: absolute !important;
+    bottom: 8px !important;
+    left: 50% !important;
+    transform: translateX(-50%) !important;
+    display: flex !important;
+    align-items: center !important;
+    gap: 6px !important;
+    background: rgba(23, 13, 8, 0.75) !important;
+    backdrop-filter: blur(4px) !important;
+    border: 1px solid var(--manor-gold-soft) !important;
+    border-radius: 16px !important;
+    padding: 2px 8px !important;
+    z-index: 10 !important;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35) !important;
+    user-select: none !important;
+  }
+
+  .npc-carousel .carousel-arrow {
+    background: transparent !important;
+    border: none !important;
+    color: var(--manor-gold) !important;
+    font-size: 1.25rem !important;
+    line-height: 1 !important;
+    cursor: pointer !important;
+    padding: 0 4px !important;
+    margin: 0 !important;
+    opacity: 0.75 !important;
+    transition: all 0.15s ease !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+
+    &:hover {
+      opacity: 1 !important;
+      color: #ffffff !important;
+      transform: scale(1.2) !important;
+    }
+  }
+
+  .npc-carousel .carousel-badge {
+    font-size: 0.72rem !important;
+    font-weight: 600 !important;
+    color: var(--manor-gold) !important;
+    letter-spacing: 0.05em !important;
+    padding: 0 2px !important;
+    pointer-events: none !important;
+  }
+
+  /* Статус: Погиб (зачёркнут в Markdown) */
+  .npc-card.is-dead {
+    border-color: rgba(130, 20, 25, 0.5) !important;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25) !important;
+
+    h2, h3 {
+      del, s {
+        text-decoration: none !important;
+        color: inherit !important;
+        opacity: 1 !important;
+      }
+    }
+
+    .npc-portrait img,
+    .npc-carousel img {
+      filter: grayscale(88%) contrast(1.1) brightness(0.72) !important;
+      border-color: rgba(130, 20, 25, 0.6) !important;
+      transition: filter 0.35s ease, border-color 0.35s ease !important;
+    }
+
+    .npc-portrait,
+    .npc-carousel {
+      &::after {
+        content: "" !important;
+        position: absolute !important;
+        top: 0 !important;
+        left: 0 !important;
+        width: 100% !important;
+        height: 100% !important;
+        pointer-events: none !important;
+        border-radius: 90px 90px 6px 6px !important;
+        background-image: url("/static/blood-splatter.svg") !important;
+        background-size: cover !important;
+        background-position: center !important;
+        background-repeat: no-repeat !important;
+        opacity: 0.92 !important;
+        transition: opacity 0.35s ease, transform 0.35s ease !important;
+        z-index: 6 !important;
+      }
+    }
+
+    /* Наведение курсора: кровь и обесцвечивание исчезают! */
+    &:hover {
+      border-color: var(--manor-gold) !important;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25), 0 0 14px var(--manor-gold-soft) !important;
+
+      h2, h3 {
+        del, s {
+          opacity: 1 !important;
+        }
+      }
+
+      .npc-portrait img,
+      .npc-carousel img {
+        filter: grayscale(0%) contrast(1) brightness(1) !important;
+        border-color: var(--manor-gold) !important;
+      }
+
+      .npc-portrait::after,
+      .npc-carousel::after {
+        opacity: 0 !important;
+        transform: scale(1.03) !important;
+      }
+    }
+  }
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; transform: scale(0.98); }
+  to { opacity: 1; transform: scale(1); }
+}
