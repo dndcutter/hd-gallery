@@ -264,6 +264,21 @@ function initCharacterGallery() {
   const articles = document.querySelectorAll("article.npc-gallery, article.pc-gallery");
   if (articles.length === 0) return;
 
+  function isHeadingEl(el) {
+    if (!el) return false;
+    if (["H1", "H2", "H3", "H4", "H5", "H6"].includes(el.tagName)) return true;
+    if (el.matches && (el.matches("[class*='el-h1'], [class*='el-h2'], [class*='el-h3'], [class*='el-h4'], [class*='el-h5'], [class*='el-h6']") || el.querySelector("h1, h2, h3, h4, h5, h6"))) {
+      return true;
+    }
+    return false;
+  }
+
+  function getHeadingFromEl(el) {
+    if (!el) return null;
+    if (["H1", "H2", "H3", "H4", "H5", "H6"].includes(el.tagName)) return el;
+    return el.querySelector ? el.querySelector("h1, h2, h3, h4, h5, h6") : null;
+  }
+
   articles.forEach(article => {
     const isPC = article.classList.contains("pc-gallery");
     const headingSelector = isPC ? "h2, h3" : "h3";
@@ -273,12 +288,18 @@ function initCharacterGallery() {
     headings.forEach(h => {
       if (h.closest(".npc-card")) return;
 
+      // In Obsidian/Quartz-rendered HTML, headings might be wrapped in <div class="el-h3">
+      let block = h;
+      if (h.parentElement && h.parentElement !== article && (h.parentElement.matches("[class*='el-h']") || h.parentElement.children.length === 1)) {
+        block = h.parentElement;
+      }
+
       const items = [];
       const elementsToRemove = [];
       const descEls = [];
 
-      let current = h.nextElementSibling;
-      while (current && !["H1", "H2", "H3", "H4", "H5", "H6"].includes(current.tagName)) {
+      let current = block.nextElementSibling;
+      while (current && !isHeadingEl(current)) {
         if (current.classList.contains("npc-grid")) break;
 
         let imgWrappers = [];
@@ -291,15 +312,17 @@ function initCharacterGallery() {
 
         if (imgWrappers.length > 0) {
           items.push(...imgWrappers);
-          if (!imgWrappers.includes(current)) {
-            elementsToRemove.push(current);
-          }
+          elementsToRemove.push(current);
         } else {
           const text = current.textContent.trim();
           if (text.length === 0 && current.children.length === 0) {
             elementsToRemove.push(current);
           } else if (text.length > 0) {
-            descEls.push(current);
+            const p = current.matches("p") ? current : (current.querySelector("p") || current);
+            descEls.push(p);
+            if (p !== current) {
+              elementsToRemove.push(current);
+            }
           }
         }
 
@@ -312,11 +335,11 @@ function initCharacterGallery() {
         if (el && el.parentNode) el.remove();
       });
 
-      let grid = h.previousElementSibling;
+      let grid = block.previousElementSibling;
       if (!grid || !grid.classList.contains("npc-grid")) {
         grid = document.createElement("div");
         grid.className = "npc-grid";
-        h.parentNode.insertBefore(grid, h);
+        block.parentNode.insertBefore(grid, block);
       }
 
       const card = document.createElement("div");
@@ -328,9 +351,10 @@ function initCharacterGallery() {
       if (isPC) {
         let prev = grid.previousElementSibling;
         while (prev) {
-          if (prev.tagName === "H1" || prev.tagName === "H2") {
-            const id = (prev.id || "").toLowerCase();
-            const txt = (prev.textContent || "").toLowerCase();
+          const hEl = getHeadingFromEl(prev);
+          if (hEl && (hEl.tagName === "H1" || hEl.tagName === "H2")) {
+            const id = (hEl.id || "").toLowerCase();
+            const txt = (hEl.textContent || "").toLowerCase();
             if (id.includes("адыха") || id.includes("отдыха") || id.includes("запас") || txt.includes("адыха") || txt.includes("отдыха") || txt.includes("запас") || id.includes("reserve") || id.includes("rest")) {
               isResting = true;
             }
@@ -447,6 +471,10 @@ function initCharacterGallery() {
         el.className = "npc-desc";
         card.appendChild(el);
       });
+
+      if (block !== h && block.parentNode) {
+        block.remove();
+      }
 
       grid.appendChild(card);
     });
