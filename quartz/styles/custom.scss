@@ -295,14 +295,53 @@ i {
 }
 
 /* ============================================================
-   заголовок страницы: мягкая арка снизу
+   заголовок страницы: узоры из модуля сверху + мягкая арка снизу
    ============================================================ */
 .article-title,
 article > h1:first-child {
+    position: relative !important;
     text-align: center !important;
-    padding-bottom: 0.75rem !important;
+    margin-top: 0.75rem !important;
+    padding: 1.55rem 2.5rem 0.75rem 2.5rem !important;
     border-bottom: 3px solid var(--manor-red) !important;
     border-radius: 0 0 100px 100px / 0 10px 60px 60px !important;
+    line-height: 1.25 !important;
+
+    &::before {
+        content: "" !important;
+        position: absolute !important;
+        top: 0 !important;
+        left: 0 !important;
+        right: 0 !important;
+        height: 54px !important;
+        background-image:
+            url("./static/ui/top-left.webp"),
+            url("./static/ui/top-right.webp") !important;
+        background-repeat: no-repeat, no-repeat !important;
+        background-size: 49% auto, 49% auto !important;
+        background-position: left top, right top !important;
+        pointer-events: none !important;
+        filter: sepia(0.35) brightness(0.85);
+        opacity: 0.9;
+    }
+}
+
+:root[saved-theme="dark"] .article-title::before,
+:root[saved-theme="dark"] article > h1:first-child::before {
+    filter: invert(0.82) sepia(0.5) saturate(1.4) hue-rotate(4deg) brightness(0.95);
+    opacity: 0.92;
+}
+
+@media all and (max-width: 800px) {
+    .article-title,
+    article > h1:first-child {
+        padding: 1.15rem 1.75rem 0.65rem 1.75rem !important;
+        font-size: 1.55rem !important;
+
+        &::before {
+            height: 36px !important;
+        }
+    }
 }
 
 
