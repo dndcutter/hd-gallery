@@ -7,7 +7,8 @@ article {
 
 /* Скрываем стрелочки сворачивания заголовков Obsidian во всех заметках */
 .heading-collapse-indicator,
-.svg-icon.right-triangle {
+.heading-collapse-indicator .svg-icon.right-triangle,
+article :is(h1, h2, h3, h4, h5, h6) .svg-icon.right-triangle {
     display: none !important;
     width: 0 !important;
     height: 0 !important;
@@ -440,21 +441,32 @@ img[alt*="grid"],
     align-items: flex-start; // Стрелка всегда у первой строки
     padding: 2px 4px;
     border-radius: 4px;
+    font-size: 1rem;
     transition: background-color 0.15s ease;
 
     &:hover {
       background-color: var(--highlight);
     }
 
-    // Выравнивание иконки-стрелки точно по высоте первой строки
+    // Выравнивание иконки-стрелки точно по центру первой строки
     .folder-icon {
-      margin-top: 3px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      height: 1.25em;
+      margin-top: 0;
       flex-shrink: 0;
+
+      > svg {
+        display: block;
+      }
     }
 
     div > button,
     div > a {
       line-height: 1.25;
+      padding-top: 0;
+      padding-bottom: 0;
     }
 
     div > button span {
