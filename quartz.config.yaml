@@ -118,7 +118,7 @@ plugins:
   - source: "@quartz-community/github-flavored-markdown"
     enabled: true
     order: 40
-  - source: "@quartz-community/table-of-contents"
+  - source: github:quartz-community/table-of-contents
     enabled: true
     order: 50
     options:

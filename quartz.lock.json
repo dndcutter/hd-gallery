@@ -14,14 +14,20 @@
       "commit": "789ae2093ef1cfa304954966708c614e653a7910",
       "installedAt": "2026-12-02T12:20:38.750Z"
     },
+    "table-of-contents": {
+      "source": "github:quartz-community/table-of-contents",
+      "resolved": "https://github.com/quartz-community/table-of-contents.git",
+      "commit": "0b13fecf6d28d72c74330bf95ede37881ce2841f",
+      "installedAt": "2026-12-02T13:19:14.782Z"
+    },
     "table-of-contents-mobile": {
       "source": {
         "repo": "github:quartz-community/table-of-contents",
         "name": "table-of-contents-mobile"
       },
       "resolved": "https://github.com/quartz-community/table-of-contents.git",
-      "commit": "88526540fc899656ade476a11985359fd812bc8a",
-      "installedAt": "2026-12-02T12:21:19.130Z"
+      "commit": "0b13fecf6d28d72c74330bf95ede37881ce2841f",
+      "installedAt": "2026-12-02T13:12:40.514Z"
     }
   }
 }
