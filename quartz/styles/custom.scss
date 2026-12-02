@@ -1554,3 +1554,18 @@ img[alt*="grid"],
     }
   }
 }
+
+/* Мягкая «свечная» виньетка по краям экрана в тёмной теме */
+:root[saved-theme="dark"] body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 50;
+  background: radial-gradient(
+    ellipse at 50% 35%,
+    rgba(212, 165, 0, 0.04) 0%,
+    rgba(23, 13, 8, 0) 58%,
+    rgba(8, 4, 2, 0.42) 100%
+  );
+}
