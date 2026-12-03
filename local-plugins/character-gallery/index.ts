@@ -746,9 +746,14 @@ function initCharacterGallery() {
           elementsToRemove.push(current);
         } else {
           const text = current.textContent.trim();
-          if (text.length === 0 && current.children.length === 0) {
+          if (paragraphs.length > 0) {
+            // <p> nodes (descriptions or empty stripped-comment paragraphs) are either moved into card or empty; remove wrapper
+            if (!descEls.includes(current)) {
+              elementsToRemove.push(current);
+            }
+          } else if (text.length === 0 && !current.querySelector("img")) {
             elementsToRemove.push(current);
-          } else if (text.length > 0 && paragraphs.length === 0) {
+          } else if (text.length > 0) {
             descEls.push(current);
           }
         }
@@ -762,7 +767,14 @@ function initCharacterGallery() {
         if (el && el.parentNode) el.remove();
       });
 
-      let grid = block.previousElementSibling;
+      let prev = block.previousElementSibling;
+      while (prev && !isHeadingEl(prev) && !prev.classList.contains("npc-grid") && prev.textContent.trim() === "" && !prev.querySelector("img")) {
+        const empty = prev;
+        prev = prev.previousElementSibling;
+        empty.remove();
+      }
+
+      let grid = prev;
       if (!grid || !grid.classList.contains("npc-grid")) {
         grid = document.createElement("div");
         grid.className = "npc-grid";
