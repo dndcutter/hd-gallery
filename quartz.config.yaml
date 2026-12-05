@@ -10,6 +10,7 @@ configuration:
   baseUrl: dndcutter.github.io/hd-gallery
   ignorePatterns:
     - private
+    - master-only
     - templates
     - .obsidian
   theme:
