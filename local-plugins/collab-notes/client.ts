@@ -485,6 +485,8 @@ const IMAGE_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 
 const STORAGE_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="8" cy="3.6" rx="5.2" ry="1.8"/><path d="M2.8 3.6v8.8c0 1 2.3 1.8 5.2 1.8s5.2-.8 5.2-1.8V3.6"/><path d="M2.8 8c0 1 2.3 1.8 5.2 1.8s5.2-.8 5.2-1.8"/></svg>`
 const BACKUP_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.5v7.2M5 7l3 3 3-3M2.5 11.5v1.8a.7.7 0 0 0 .7.7h9.6a.7.7 0 0 0 .7-.7v-1.8"/></svg>`
 const CALLOUT_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.2" y="2.4" width="11.6" height="11.2" rx="1.8"/><path d="M5.2 2.4v11.2M7.8 6h3.8M7.8 8.8h3.8"/></svg>`
+const MENU_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M2.5 4h11M2.5 8h11M2.5 12h11"/></svg>`
+const CHEVRON_DOWN_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>`
 
 class CollabNotesController {
   private readonly root: HTMLElement
@@ -539,6 +541,10 @@ class CollabNotesController {
   private userChipNameEl: HTMLElement | null = null
   private nicknameModalEl: HTMLElement | null = null
   private sidebarHeadActionsEl: HTMLElement | null = null
+  private sidebarEl: HTMLElement | null = null
+  private mobileNavBtnEl: HTMLButtonElement | null = null
+  private mobileNavTitleEl: HTMLElement | null = null
+  private mobileSidebarOpen = false
   private listEl: HTMLElement | null = null
   private editorColEl: HTMLElement | null = null
   private toolbarEl: HTMLElement | null = null
@@ -547,6 +553,7 @@ class CollabNotesController {
   private highlightIndicatorEl: HTMLElement | null = null
   private toolbarDocClickCleanup: (() => void) | null = null
   private dragCleanup: (() => void) | null = null
+  private resizeCleanup: (() => void) | null = null
   private destroyed = false
 
   constructor(root: HTMLElement) {
@@ -560,6 +567,13 @@ class CollabNotesController {
   }
 
   private init(): void {
+    const onResize = () => {
+      this.syncStickyToolbarOffset()
+      this.closeToolbarPopovers()
+    }
+    window.addEventListener("resize", onResize)
+    this.resizeCleanup = () => window.removeEventListener("resize", onResize)
+
     if (!isFirebaseConfigured()) {
       this.renderSetupNotice()
       return
@@ -722,7 +736,44 @@ class CollabNotesController {
     app.dataset.notesTheme = this.notesTheme
     document.body.classList.toggle("hd-notes-fullscreen-open", this.isFullscreen)
     this.appEl = app
+    this.syncStickyToolbarOffset()
     return app
+  }
+
+  private syncStickyToolbarOffset(): void {
+    if (!this.appEl) return
+    if (this.isFullscreen) {
+      this.appEl.style.setProperty("--hd-notes-sticky-top", "0px")
+      return
+    }
+    const siteHeader = document.querySelector<HTMLElement>(".page > #quartz-body > .sidebar.left")
+    let offset = 0
+    if (siteHeader) {
+      const style = window.getComputedStyle(siteHeader)
+      if (style.position === "sticky" || style.position === "fixed") {
+        const rect = siteHeader.getBoundingClientRect()
+        if (rect.height > 0 && rect.height < 120) {
+          offset = Math.round(rect.height)
+        }
+      }
+    }
+    this.appEl.style.setProperty("--hd-notes-sticky-top", `${offset}px`)
+  }
+
+  private setMobileSidebarOpen(open: boolean): void {
+    this.mobileSidebarOpen = open
+    this.sidebarEl?.classList.toggle("is-mobile-open", open)
+    if (this.mobileNavBtnEl) {
+      this.mobileNavBtnEl.classList.toggle("is-open", open)
+      this.mobileNavBtnEl.setAttribute("aria-expanded", open ? "true" : "false")
+    }
+  }
+
+  private updateMobileNavSummary(title?: string): void {
+    if (!this.mobileNavTitleEl) return
+    const label = title?.trim() || (this.mode === "shared" ? "Разделы партии" : "Страницы")
+    this.mobileNavTitleEl.textContent = label
+    this.mobileNavTitleEl.title = label
   }
 
   private updateThemeButton(): void {
@@ -764,6 +815,7 @@ class CollabNotesController {
       this.appEl.classList.toggle("is-fullscreen", next)
     }
     this.updateFullscreenButton()
+    this.syncStickyToolbarOffset()
     window.dispatchEvent(new Event("resize"))
   }
 
@@ -992,8 +1044,30 @@ class CollabNotesController {
     const workspace = document.createElement("div")
     workspace.className = "hd-notes-workspace"
 
+    this.mobileSidebarOpen = false
+    const mobileNav = document.createElement("div")
+    mobileNav.className = "hd-notes-mobile-nav"
+
+    const mobileNavBtn = document.createElement("button")
+    mobileNavBtn.type = "button"
+    mobileNavBtn.className = "hd-notes-mobile-nav-btn"
+    mobileNavBtn.setAttribute("aria-expanded", "false")
+    mobileNavBtn.innerHTML = `${MENU_ICON_SVG}<span>Разделы</span>${CHEVRON_DOWN_SVG}`
+    mobileNavBtn.addEventListener("click", () => this.setMobileSidebarOpen(!this.mobileSidebarOpen))
+    this.mobileNavBtnEl = mobileNavBtn
+
+    const mobileNavTitle = document.createElement("button")
+    mobileNavTitle.type = "button"
+    mobileNavTitle.className = "hd-notes-mobile-nav-current"
+    mobileNavTitle.textContent = this.mode === "shared" ? "Разделы партии" : "Страницы"
+    mobileNavTitle.addEventListener("click", () => this.setMobileSidebarOpen(!this.mobileSidebarOpen))
+    this.mobileNavTitleEl = mobileNavTitle
+
+    mobileNav.append(mobileNavBtn, mobileNavTitle)
+
     const sidebar = document.createElement("aside")
     sidebar.className = "hd-notes-sidebar"
+    this.sidebarEl = sidebar
 
     if (this.isMaster && this.currentUser) {
       const dmPanel = document.createElement("div")
@@ -1075,6 +1149,7 @@ class CollabNotesController {
           this.teardownSession()
           this.updatePersonalSidebarActions()
           this.subscribePersonalNotes()
+          this.setMobileSidebarOpen(false)
         })
         this.dmSelectEl = select
         dmPanel.appendChild(select)
@@ -1113,7 +1188,7 @@ class CollabNotesController {
     editorCol.className = "hd-notes-editor-col"
     this.editorColEl = editorCol
 
-    workspace.append(sidebar, editorCol)
+    workspace.append(mobileNav, sidebar, editorCol)
     app.appendChild(workspace)
     this.root.appendChild(app)
 
@@ -1693,6 +1768,7 @@ class CollabNotesController {
 
       btn.append(row, sub)
       btn.addEventListener("click", () => {
+        this.setMobileSidebarOpen(false)
         if (this.activeNoteId === note.id) return
         window.history.replaceState(null, "", `#note=${encodeURIComponent(note.id)}`)
         this.renderSharedList(note.id)
@@ -1912,6 +1988,7 @@ class CollabNotesController {
 
       btn.append(row, sub)
       btn.addEventListener("click", () => {
+        this.setMobileSidebarOpen(false)
         if (this.activeNoteId === note.id && this.session.ownerUid === ownerUid) return
         this.activeNoteId = note.id
         this.renderPersonalList()
@@ -1926,6 +2003,7 @@ class CollabNotesController {
   private renderPersonalEmptyState(ownerUid: string): void {
     if (!this.editorColEl) return
     this.setStatus("synced", "Готово")
+    this.updateMobileNavSummary("Пустая папка")
     this.editorColEl.innerHTML = ""
 
     const isOther = Boolean(this.currentUser && ownerUid !== this.currentUser.uid)
@@ -2011,6 +2089,7 @@ class CollabNotesController {
       updatedAt: now,
     }
     this.activeNoteId = id
+    this.setMobileSidebarOpen(false)
     await set(newRef, meta)
   }
 
@@ -2135,6 +2214,7 @@ class CollabNotesController {
     if (!this.editorColEl || !this.db || !this.currentUser) return
 
     this.isSupersededState = false
+    this.updateMobileNavSummary(cfg.title)
     this.teardownSession()
     this.editorColEl.innerHTML = ""
 
@@ -2552,6 +2632,53 @@ class CollabNotesController {
     }
   }
 
+  private closeToolbarPopovers(): void {
+    this.toolbarEl?.querySelectorAll<HTMLElement>(".hd-notes-color-pop.is-open").forEach((el) => {
+      el.classList.remove("is-open")
+      el.style.position = ""
+      el.style.top = ""
+      el.style.left = ""
+      el.style.right = ""
+      el.style.maxWidth = ""
+      el.style.maxHeight = ""
+      el.style.overflowY = ""
+      el.style.zIndex = ""
+    })
+  }
+
+  private openToolbarPopover(trigger: HTMLElement, pop: HTMLElement): void {
+    const wasOpen = pop.classList.contains("is-open")
+    this.closeToolbarPopovers()
+    if (wasOpen) return
+
+    pop.classList.add("is-open")
+    pop.style.position = "fixed"
+    pop.style.right = "auto"
+    pop.style.maxWidth = "calc(100vw - 16px)"
+    pop.style.overflowY = "auto"
+    pop.style.zIndex = "9900"
+
+    const triggerRect = trigger.getBoundingClientRect()
+    const popRect = pop.getBoundingClientRect()
+    const margin = 8
+    const spaceBelow = window.innerHeight - triggerRect.bottom - margin
+    const spaceAbove = triggerRect.top - margin
+
+    let top = triggerRect.bottom + 6
+    let maxH = Math.max(140, Math.min(window.innerHeight * 0.62, spaceBelow))
+    if (spaceBelow < 180 && spaceAbove > spaceBelow) {
+      maxH = Math.max(140, Math.min(window.innerHeight * 0.62, spaceAbove))
+      top = Math.max(margin, triggerRect.top - Math.min(popRect.height, maxH) - 6)
+    }
+
+    const maxLeft = Math.max(margin, window.innerWidth - popRect.width - margin)
+    const left = Math.min(maxLeft, Math.max(margin, triggerRect.left))
+
+    pop.style.top = `${Math.round(top)}px`
+    pop.style.left = `${Math.round(left)}px`
+    pop.style.maxHeight = `${Math.round(maxH)}px`
+  }
+
   private buildImageMenu(editor: Editor): HTMLElement {
     const wrap = document.createElement("div")
     wrap.className = "hd-notes-color-wrap"
@@ -2608,13 +2735,7 @@ class CollabNotesController {
     btn.addEventListener("mousedown", (e) => e.preventDefault())
     btn.addEventListener("click", (e) => {
       e.stopPropagation()
-      const wasOpen = pop.classList.contains("is-open")
-      this.toolbarEl?.querySelectorAll(".hd-notes-color-pop.is-open").forEach((el) => {
-        el.classList.remove("is-open")
-      })
-      if (!wasOpen) {
-        pop.classList.add("is-open")
-      }
+      this.openToolbarPopover(btn, pop)
     })
 
     wrap.append(btn, pop)
@@ -2717,13 +2838,10 @@ class CollabNotesController {
     btn.addEventListener("click", (e) => {
       e.stopPropagation()
       const wasOpen = pop.classList.contains("is-open")
-      this.toolbarEl?.querySelectorAll(".hd-notes-color-pop.is-open").forEach((el) => {
-        el.classList.remove("is-open")
-      })
       if (!wasOpen) {
         renderOptions()
-        pop.classList.add("is-open")
       }
+      this.openToolbarPopover(btn, pop)
     })
 
     wrap.append(btn, pop)
@@ -2810,11 +2928,8 @@ class CollabNotesController {
     btn.addEventListener("click", (e) => {
       e.stopPropagation()
       const wasOpen = pop.classList.contains("is-open")
-      this.toolbarEl?.querySelectorAll(".hd-notes-color-pop.is-open").forEach((el) => {
-        el.classList.remove("is-open")
-      })
+      this.openToolbarPopover(btn, pop)
       if (!wasOpen) {
-        pop.classList.add("is-open")
         input.value = ""
         void loadSiteLinkTargets().then((targets) => {
           renderResults(targets)
@@ -2908,13 +3023,7 @@ class CollabNotesController {
     btn.addEventListener("mousedown", (e) => e.preventDefault())
     btn.addEventListener("click", (e) => {
       e.stopPropagation()
-      const wasOpen = pop.classList.contains("is-open")
-      this.toolbarEl?.querySelectorAll(".hd-notes-color-pop.is-open").forEach((el) => {
-        el.classList.remove("is-open")
-      })
-      if (!wasOpen) {
-        pop.classList.add("is-open")
-      }
+      this.openToolbarPopover(btn, pop)
     })
 
     wrap.append(btn, pop)
@@ -2938,13 +3047,14 @@ class CollabNotesController {
       return
     }
 
-    const closeAllPops = () => {
-      this.toolbarEl?.querySelectorAll(".hd-notes-color-pop.is-open").forEach((el) => {
-        el.classList.remove("is-open")
-      })
-    }
+    const closeAllPops = () => this.closeToolbarPopovers()
+    const onToolbarScroll = () => this.closeToolbarPopovers()
     document.addEventListener("click", closeAllPops)
-    this.toolbarDocClickCleanup = () => document.removeEventListener("click", closeAllPops)
+    this.toolbarEl.addEventListener("scroll", onToolbarScroll, { passive: true })
+    this.toolbarDocClickCleanup = () => {
+      document.removeEventListener("click", closeAllPops)
+      this.toolbarEl?.removeEventListener("scroll", onToolbarScroll)
+    }
 
     const addButtons = (
       items: Array<{
@@ -3302,6 +3412,10 @@ class CollabNotesController {
     if (this.dragCleanup) {
       this.dragCleanup()
       this.dragCleanup = null
+    }
+    if (this.resizeCleanup) {
+      this.resizeCleanup()
+      this.resizeCleanup = null
     }
     if (this.authUnsub) {
       this.authUnsub()
