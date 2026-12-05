@@ -396,14 +396,17 @@ export const CharacterGalleryEmitter: QuartzEmitterPlugin = () => {
           : []
       if (cssList.includes("npc-gallery") || cssList.includes("pc-gallery")) continue
 
+      const rawSlug = String(vfile.data?.slug ?? "")
       const slug = simplifySlug(vfile.data.slug as FullSlug)
-      if (slug === "index" || slug.startsWith("правила/")) continue
+      if (!vfile.data?.filePath || slug === "index" || slug.endsWith("/") || rawSlug.endsWith("/index") || slug.startsWith("правила/") || slug.startsWith("tags/")) continue
 
       const title = String(fm?.title ?? vfile.data?.slug ?? slug)
       const plainText = typeof vfile.data?.text === "string" ? vfile.data.text : hastText(tree as Root)
 
       for (const { char, regex } of compiled) {
         if (regex.test(plainText)) {
+          char.mentions.push({ title, slug })
+        } else if (regex.test(title)) {
           char.mentions.push({ title, slug })
         }
       }
@@ -433,7 +436,7 @@ export const CharacterGalleryEmitter: QuartzEmitterPlugin = () => {
 const characterGalleryCSS = `
 .char-ref {
   color: inherit !important;
-  font-style: normal !important;
+  font-style: inherit !important;
   text-decoration: none !important;
   border-bottom: 1px dotted var(--manor-gold) !important;
   padding: 0 1px !important;
@@ -1160,7 +1163,7 @@ async function initCharacterMentionsAndRefs() {
 
   // 2. Document pages & family tree: show compact character cards on internal links and auto-detected first mentions
   const slug = (document.body && document.body.dataset && document.body.dataset.slug) || "";
-  if (!slug || slug === "index" || slug === "404" || slug.startsWith("правила/") || slug.startsWith("tags/")) return;
+  if (!slug || slug === "index" || slug === "404" || slug.endsWith("/") || slug.endsWith("/index") || slug.startsWith("правила/") || slug.startsWith("tags/") || document.querySelector("[data-quartz-component='FolderPage']")) return;
 
   const nonGalleryArticles = document.querySelectorAll("article:not(.npc-gallery):not(.pc-gallery)");
   if (nonGalleryArticles.length === 0) return;
@@ -1181,23 +1184,21 @@ async function initCharacterMentionsAndRefs() {
     }));
     const matchedKeys = new Set();
 
-    docArticles.forEach(article => {
-      const view = article.querySelector(".markdown-preview-view") || article;
-      if (view.dataset.charRefsDone === "true") return;
-      view.dataset.charRefsDone = "true";
-
-      const walker = document.createTreeWalker(view, NodeFilter.SHOW_TEXT);
-      const textNodes = [];
+    function collectTextNodes(rootEl, skipSelector) {
+      const walker = document.createTreeWalker(rootEl, NodeFilter.SHOW_TEXT);
+      const nodes = [];
       let node;
       while ((node = walker.nextNode())) {
         if (!node.nodeValue || !node.nodeValue.trim()) continue;
         const parent = node.parentElement;
-        if (!parent) continue;
-        if (parent.closest("a, code, pre, script, style, h1, h2, h3, h4, h5, h6, .char-ref")) continue;
-        textNodes.push(node);
+        if (!parent || parent.closest(skipSelector)) continue;
+        nodes.push(node);
       }
+      return nodes;
+    }
 
-      textNodes.forEach(tNode => {
+    function annotateTextNodes(nodes) {
+      nodes.forEach(tNode => {
         if (matchedKeys.size >= compiled.length) return;
         let currentNode = tNode;
         let keepScanning = true;
@@ -1246,7 +1247,37 @@ async function initCharacterMentionsAndRefs() {
           }
         }
       });
+    }
+
+    const bodyNodes = [];
+    const headingNodes = [];
+
+    docArticles.forEach(article => {
+      const view = article.querySelector(".markdown-preview-view") || article;
+      if (view.dataset.charRefsDone === "true") return;
+      view.dataset.charRefsDone = "true";
+
+      bodyNodes.push(...collectTextNodes(view, "a, code, pre, script, style, h1, h2, h3, h4, h5, h6, .char-ref"));
+      view.querySelectorAll("h1, h2, h3, h4, h5, h6").forEach(h => {
+        headingNodes.push(...collectTextNodes(h, "a, code, pre, script, style, .char-ref"));
+      });
     });
+
+    // Pass 1: body text first
+    annotateTextNodes(bodyNodes);
+
+    // Pass 2 (fallback): markdown headings, then page title for characters not found in body text
+    if (matchedKeys.size < compiled.length) {
+      annotateTextNodes(headingNodes);
+
+      const titleNodes = [];
+      document.querySelectorAll("h1.article-title").forEach(titleEl => {
+        if (titleEl.dataset.charRefsDone === "true") return;
+        titleEl.dataset.charRefsDone = "true";
+        titleNodes.push(...collectTextNodes(titleEl, "a, code, pre, script, style, .char-ref"));
+      });
+      annotateTextNodes(titleNodes);
+    }
   }
 
   function resolveCharForLink(linkEl) {
@@ -1281,8 +1312,12 @@ async function initCharacterMentionsAndRefs() {
 
   // 2b. Collect both auto-created .char-ref links and existing internal character links (e.g. family tree / wikilinks)
   const charTargets = [];
-  nonGalleryArticles.forEach(article => {
-    article.querySelectorAll("a.char-ref, a.internal, a.internal-link").forEach(linkEl => {
+  const targetContainers = [
+    ...Array.from(nonGalleryArticles),
+    ...Array.from(document.querySelectorAll("h1.article-title")),
+  ];
+  targetContainers.forEach(container => {
+    container.querySelectorAll("a.char-ref, a.internal, a.internal-link").forEach(linkEl => {
       if (linkEl.getAttribute("role") === "anchor") return;
       if (linkEl.dataset.charBound === "true") return;
       const char = resolveCharForLink(linkEl);
