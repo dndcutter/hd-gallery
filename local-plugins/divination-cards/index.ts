@@ -374,31 +374,39 @@ const divinationCSS = `
 }
 
 .tarot-card-top {
+  flex: 1 1 auto;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   width: 100%;
-  gap: 0.38rem;
+  gap: 0.35rem;
 }
 
 .tarot-sigil {
-  width: 78px;
-  height: 78px;
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
   margin: 0 auto;
   display: flex;
   align-items: center;
   justify-content: center;
   color: var(--emblem-accent);
+  padding-bottom: 0.15rem;
 }
 
 .tarot-sigil svg {
-  width: 72px;
-  height: 72px;
+  width: 68%;
+  height: auto;
+  max-width: 100%;
+  max-height: 100%;
+  aspect-ratio: 1 / 1;
   display: block;
 }
 
 .tarot-major-label {
+  flex-shrink: 0;
   font-size: 0.72rem;
   font-weight: 700;
   text-transform: uppercase;
@@ -408,12 +416,14 @@ const divinationCSS = `
 }
 
 .tarot-card-bottom {
+  flex-shrink: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-end;
   width: 100%;
-  min-height: 2.5rem;
+  min-height: 2.65rem;
+  margin-top: 0.3rem;
 }
 
 .tarot-minor-label {
@@ -428,21 +438,13 @@ const divinationCSS = `
   font-size: 0.68rem;
   color: var(--emblem-accent);
   opacity: 0.65;
-  margin-top: 0.35rem;
+  margin-top: 0.3rem;
   letter-spacing: 0.2em;
 }
 
 @container (max-width: 650px) {
   .tarot-emblem-card {
     padding: 0.8rem 0.5rem 0.75rem 0.5rem;
-  }
-  .tarot-sigil {
-    width: 60px;
-    height: 60px;
-  }
-  .tarot-sigil svg {
-    width: 56px;
-    height: 56px;
   }
 }
 
@@ -454,14 +456,6 @@ const divinationCSS = `
   .tarot-emblem-card {
     padding: 0.72rem 0.45rem 0.65rem 0.45rem;
   }
-  .tarot-sigil {
-    width: 58px;
-    height: 58px;
-  }
-  .tarot-sigil svg {
-    width: 54px;
-    height: 54px;
-  }
   .tarot-major-label {
     font-size: 0.68rem;
   }
@@ -469,7 +463,7 @@ const divinationCSS = `
     font-size: 0.9rem;
   }
   .tarot-card-bottom {
-    min-height: 2rem;
+    min-height: 2.35rem;
   }
   .tarot-card-ornament {
     margin-top: 0.2rem;
@@ -572,7 +566,8 @@ const divinationCSS = `
   flex-wrap: wrap;
   justify-content: center;
   gap: 0.85rem;
-  margin: 0.85rem 0 1.75rem 0;
+  max-width: 660px;
+  margin: 0.85rem auto 1.75rem auto;
 }
 
 .major-emblem-pill {
@@ -717,19 +712,23 @@ const divinationCSS = `
 }
 
 .major-emblem-icon {
-  flex-shrink: 0;
-  width: 74px;
-  height: 74px;
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
   display: flex;
   align-items: center;
   justify-content: center;
   color: var(--emblem-accent);
-  margin: 0.15rem auto 0 auto;
+  margin: 0;
+  padding: 0.2rem 0 0.35rem 0;
 }
 
 .major-emblem-icon svg {
-  width: 68px;
-  height: 68px;
+  width: 66%;
+  height: auto;
+  max-width: 100%;
+  max-height: 100%;
+  aspect-ratio: 1 / 1;
   display: block;
 }
 
@@ -739,33 +738,18 @@ const divinationCSS = `
     width: 124px;
     padding: 0.8rem 0.5rem 0.75rem 0.5rem;
   }
-  .major-emblem-icon {
-    width: 58px;
-    height: 58px;
-  }
-  .major-emblem-icon svg {
-    width: 54px;
-    height: 54px;
-  }
 }
 
 @container (max-width: 539px) {
   .major-emblem-pill {
-    flex: 0 0 min(168px, calc(50% - 0.45rem));
-    width: min(168px, calc(50% - 0.45rem));
-    padding: 0.9rem 0.6rem 0.85rem 0.6rem;
-  }
-  .major-emblem-icon {
-    width: 64px;
-    height: 64px;
-  }
-  .major-emblem-icon svg {
-    width: 60px;
-    height: 60px;
+    flex: 0 0 min(156px, calc(50% - 0.45rem));
+    width: min(156px, calc(50% - 0.45rem));
+    padding: 0.85rem 0.55rem 0.8rem 0.55rem;
   }
 }
 
 .major-emblem-pill > div:last-child {
+  flex-shrink: 0;
   width: 100%;
 }
 
@@ -805,7 +789,8 @@ const divinationCSS = `
 }
 
 .major-emblem-desc {
-  margin-top: 0.38rem;
+  margin-top: 0.35rem;
+  min-height: 2.65em;
   font-size: 0.76rem;
   line-height: 1.32;
   color: var(--darkgray);
