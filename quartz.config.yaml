@@ -79,8 +79,8 @@ configuration:
       weights:
         - 400
   contentIndex:
-    enableSiteMap: true
-    enableRSS: true
+    enableSiteMap: false
+    enableRSS: false
 plugins:
   - source: "@quartz-community/created-modified-date"
     enabled: true
