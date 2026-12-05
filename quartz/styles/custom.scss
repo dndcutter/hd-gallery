@@ -104,7 +104,7 @@ article :is(h1, h2, h3, h4, h5, h6) .svg-icon.right-triangle {
 
 // Аккуратное оглавление (TOC) в стиле поместья — без рваных вертикальных линий |
 .page div.toc {
-    min-height: fit-content !important;
+    min-height: 0 !important;
     background: rgba(175, 128, 39, 0.06) !important;
     border: 1px solid var(--manor-gold-soft) !important;
     border-radius: 10px !important;
@@ -113,6 +113,7 @@ article :is(h1, h2, h3, h4, h5, h6) .svg-icon.right-triangle {
 
     button.toc-header {
         width: 100% !important;
+        flex-shrink: 0 !important;
         justify-content: space-between !important;
         padding: 0 !important;
         color: var(--manor-red) !important;
@@ -152,6 +153,48 @@ article :is(h1, h2, h3, h4, h5, h6) .svg-icon.right-triangle {
     margin: 0 !important;
     padding: 0 !important;
     list-style: none !important;
+}
+
+// Десктопная правая панель: оглавление сжимается и скроллится внутри, не вытесняя «Обратные ссылки» за экран
+@media all and (min-width: 1200px) {
+    .page .sidebar.right {
+        max-height: 100dvh !important;
+        overflow: hidden !important;
+
+        div.toc {
+            flex: 0 1 auto !important;
+            min-height: 0 !important;
+            display: flex !important;
+            flex-direction: column !important;
+            overflow: hidden !important;
+        }
+
+        div.toc:has(button.toc-header.collapsed) {
+            flex: 0 0 auto !important;
+        }
+
+        ul.toc-content:not(.collapsed) {
+            flex: 1 1 auto !important;
+            min-height: 0 !important;
+            max-height: none !important;
+            overflow-y: auto !important;
+        }
+
+        .backlinks {
+            flex: 0 0 auto !important;
+            display: flex !important;
+            flex-direction: column !important;
+            min-height: 0 !important;
+            max-height: 38dvh !important;
+            overflow: hidden !important;
+
+            & > ul {
+                min-height: 0 !important;
+                max-height: none !important;
+                overflow-y: auto !important;
+            }
+        }
+    }
 }
 
 // Мобильное оглавление в общем потоке — не перехватывает свайп/скролл страницы
