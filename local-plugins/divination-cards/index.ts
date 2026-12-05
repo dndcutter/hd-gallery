@@ -218,21 +218,28 @@ const divinationCSS = `
   line-height: 1.35 !important;
   color: var(--manor-red) !important;
   flex: 1 1 260px;
+  min-width: 0;
+  overflow-wrap: break-word;
 }
 
 .divination-accuracy-badge {
   display: inline-flex;
   align-items: center;
+  flex: 0 1 auto;
+  max-width: 100%;
+  box-sizing: border-box;
   gap: 0.35rem;
-  padding: 0.22rem 0.65rem;
-  border-radius: 999px;
+  padding: 0.24rem 0.65rem;
+  border-radius: 12px;
   font-size: 0.76rem;
   font-weight: 600;
+  line-height: 1.3;
   letter-spacing: 0.03em;
   border: 1px solid var(--manor-gold-soft);
   background: rgba(175, 128, 39, 0.12);
   color: var(--darkgray);
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: break-word;
 }
 
 .divination-accuracy-badge.is-known {
