@@ -186,12 +186,19 @@ const divinationCSS = `
 }
 
 .divination-reading-card {
+  container-type: inline-size;
   position: relative;
   border: 1.5px solid var(--manor-gold-soft);
   border-radius: 12px;
   padding: 1rem 1.15rem 1.25rem 1.15rem;
   background: rgba(175, 128, 39, 0.05);
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.07);
+}
+
+@media all and (max-width: 600px) {
+  .divination-reading-card {
+    padding: 0.8rem 0.8rem 0.95rem 0.8rem;
+  }
 }
 
 :root[saved-theme="dark"] .divination-reading-card {
@@ -208,6 +215,14 @@ const divinationCSS = `
   padding-bottom: 0.65rem;
   margin-bottom: 1rem;
   border-bottom: 1px solid var(--manor-gold-soft);
+}
+
+@media all and (max-width: 600px) {
+  .divination-reading-head {
+    gap: 0.45rem 0.75rem;
+    padding-bottom: 0.5rem;
+    margin-bottom: 0.75rem;
+  }
 }
 
 .divination-reading-head h3 {
@@ -303,9 +318,8 @@ const divinationCSS = `
 }
 
 .divination-spread {
-  container-type: inline-size;
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 142px));
   justify-content: center;
   gap: 0.85rem;
 }
@@ -320,8 +334,7 @@ const divinationCSS = `
   align-items: center;
   justify-content: space-between;
   aspect-ratio: 5 / 8;
-  flex: 0 0 142px;
-  width: 142px;
+  width: 100%;
   padding: 0.95rem 0.6rem 0.85rem 0.6rem;
   border-radius: 10px;
   border: 1.5px solid var(--emblem-border);
@@ -385,38 +398,6 @@ const divinationCSS = `
   display: block;
 }
 
-@container (max-width: 615px) {
-  .tarot-emblem-card {
-    flex: 0 0 124px;
-    width: 124px;
-    padding: 0.8rem 0.5rem 0.75rem 0.5rem;
-  }
-  .tarot-sigil {
-    width: 60px;
-    height: 60px;
-  }
-  .tarot-sigil svg {
-    width: 56px;
-    height: 56px;
-  }
-}
-
-@container (max-width: 539px) {
-  .tarot-emblem-card {
-    flex: 0 0 min(168px, calc(50% - 0.45rem));
-    width: min(168px, calc(50% - 0.45rem));
-    padding: 0.9rem 0.6rem 0.85rem 0.6rem;
-  }
-  .tarot-sigil {
-    width: 68px;
-    height: 68px;
-  }
-  .tarot-sigil svg {
-    width: 64px;
-    height: 64px;
-  }
-}
-
 .tarot-major-label {
   font-size: 0.72rem;
   font-weight: 700;
@@ -449,6 +430,50 @@ const divinationCSS = `
   opacity: 0.65;
   margin-top: 0.35rem;
   letter-spacing: 0.2em;
+}
+
+@container (max-width: 650px) {
+  .tarot-emblem-card {
+    padding: 0.8rem 0.5rem 0.75rem 0.5rem;
+  }
+  .tarot-sigil {
+    width: 60px;
+    height: 60px;
+  }
+  .tarot-sigil svg {
+    width: 56px;
+    height: 56px;
+  }
+}
+
+@container (max-width: 560px) {
+  .divination-spread {
+    grid-template-columns: repeat(2, minmax(0, 132px));
+    gap: 0.65rem;
+  }
+  .tarot-emblem-card {
+    padding: 0.72rem 0.45rem 0.65rem 0.45rem;
+  }
+  .tarot-sigil {
+    width: 58px;
+    height: 58px;
+  }
+  .tarot-sigil svg {
+    width: 54px;
+    height: 54px;
+  }
+  .tarot-major-label {
+    font-size: 0.68rem;
+  }
+  .tarot-minor-label {
+    font-size: 0.9rem;
+  }
+  .tarot-card-bottom {
+    min-height: 2rem;
+  }
+  .tarot-card-ornament {
+    margin-top: 0.2rem;
+  }
 }
 
 .tarot-emblem-card.is-mystery,
