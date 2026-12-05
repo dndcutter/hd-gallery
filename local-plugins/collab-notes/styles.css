@@ -48,6 +48,8 @@ body.hd-notes-fullscreen-open {
 }
 
 .hd-notes-app {
+  box-sizing: border-box;
+  max-width: 100%;
   margin-top: 0.75rem;
   border: 1.5px solid var(--hd-notes-border);
   border-radius: 12px;
@@ -64,6 +66,7 @@ body.hd-notes-fullscreen-open {
   inset: 0;
   z-index: 9500;
   margin: 0;
+  border: none;
   border-radius: 0;
   width: 100vw;
   height: 100vh;
@@ -918,11 +921,90 @@ body.hd-notes-fullscreen-open {
   background: rgba(175, 128, 39, 0.06);
 }
 
+.hd-notes-doc-title-input:disabled {
+  border-bottom-color: transparent;
+  padding-left: 0;
+  color: var(--hd-notes-accent);
+  opacity: 1;
+  cursor: default;
+}
+
 .hd-notes-doc-actions {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 0.45rem;
+}
+
+.hd-notes-view-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.34rem;
+  padding: 0.28rem 0.62rem;
+  border-radius: 7px;
+  border: 1px solid var(--hd-notes-border);
+  background: rgba(175, 128, 39, 0.1);
+  color: var(--dark);
+  font-family: inherit;
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.hd-notes-view-toggle:hover {
+  border-color: var(--hd-notes-gold);
+  background: rgba(175, 128, 39, 0.22);
+}
+
+.hd-notes-view-toggle svg {
+  width: 15px;
+  height: 15px;
+  stroke: currentColor;
+  fill: none;
+  flex-shrink: 0;
+}
+
+.hd-notes-view-toggle.is-reading {
+  background: var(--hd-notes-accent);
+  border-color: var(--hd-notes-accent);
+  color: #fff6e5;
+}
+
+.hd-notes-view-toggle.is-reading:hover {
+  background: #841b1f;
+  border-color: var(--hd-notes-gold);
+}
+
+.hd-notes-app[data-notes-theme="dark"] .hd-notes-view-toggle.is-reading {
+  background: #8e242a;
+  border-color: #b43a40;
+  color: #fff6e5;
+}
+
+.hd-notes-app[data-view-mode="read"] .hd-notes-doc-header {
+  border-bottom: 1px solid var(--hd-notes-border);
+  padding-bottom: 0.55rem;
+}
+
+.hd-notes-app[data-view-mode="read"] .hd-notes-editor-surface {
+  cursor: default;
+}
+
+.hd-notes-app[data-view-mode="read"] .hd-callout-edit-btn,
+.hd-notes-app[data-view-mode="read"] .hd-callout-unwrap-btn {
+  display: none !important;
+}
+
+.hd-notes-app[data-view-mode="read"] .hd-callout-icon-btn {
+  pointer-events: none;
+  cursor: default;
+}
+
+.hd-notes-app[data-view-mode="read"] .hd-notes-editor-surface .ProseMirror ul[data-type="taskList"] li > label,
+.hd-notes-app[data-view-mode="read"] .hd-notes-editor-surface .ProseMirror ul[data-type="taskList"] li > label input[type="checkbox"] {
+  pointer-events: none;
+  cursor: default;
 }
 
 /* Formatting Toolbar */

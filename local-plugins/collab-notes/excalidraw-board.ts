@@ -54,7 +54,7 @@ export class ExcalidrawBoardController {
   private readonly container: HTMLElement
   private readonly ydoc: Y.Doc
   private readonly provider: FirebaseYjsProvider
-  private readonly readOnly: boolean
+  private readOnly: boolean
   private readonly title: string
   private readonly enableAwareness: boolean
 
@@ -225,6 +225,20 @@ export class ExcalidrawBoardController {
     this.currentTheme = next
     if (this.renderFn && !this.destroyed) {
       this.renderFn(next)
+    }
+  }
+
+  public setReadOnly(next: boolean): void {
+    if (this.readOnly === next) return
+    this.readOnly = next
+    if (this.renderFn && !this.destroyed) {
+      this.renderFn(this.currentTheme)
+    }
+    if (this.api && !this.destroyed) {
+      this.api.updateScene({
+        appState: { viewModeEnabled: next },
+        captureUpdate: CaptureUpdateAction.NEVER,
+      })
     }
   }
 

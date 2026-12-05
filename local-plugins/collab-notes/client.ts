@@ -6,6 +6,7 @@ import {
   GoogleAuthProvider,
   User,
   getAuth,
+  getRedirectResult,
   onAuthStateChanged,
   signInWithPopup,
   signInWithRedirect,
@@ -243,7 +244,12 @@ function formatDateShort(ts: number): string {
 function formatFirebaseError(err: unknown): string {
   const code = (err as { code?: string })?.code || ""
   const msg = (err as { message?: string })?.message || String(err)
-  if (code === "auth/popup-closed-by-user") return "Окно входа было закрыто."
+  if (code === "auth/popup-closed-by-user") {
+    return "Окно входа было закрыто или браузер оборвал связь с окном Google (часто бывает при 2FA, в Safari или встроенном браузере Telegram/Discord). Попробуйте кнопку «Войти без всплывающего окна» ниже или откройте сайт в обычном браузере."
+  }
+  if (code === "auth/cancelled-popup-request") {
+    return "Предыдущая попытка входа была прервана — нажмите на кнопку входа один раз и дождитесь загрузки окна."
+  }
   if (code === "auth/unauthorized-domain") {
     return "Текущий домен не добавлен в Authorized domains в настройках Firebase Authentication."
   }
@@ -311,6 +317,7 @@ function compressImageToDataUrl(file: File): Promise<string> {
 
 const NOTES_THEME_KEY = "hd-notes-theme"
 const NOTES_FULLSCREEN_KEY = "hd-notes-fullscreen"
+const NOTES_VIEW_MODE_KEY = "hd-notes-view-mode"
 
 function loadNotesTheme(): NotesTheme {
   try {
@@ -345,6 +352,25 @@ function saveFullscreenFlag(active: boolean): void {
     } else {
       window.sessionStorage.removeItem(NOTES_FULLSCREEN_KEY)
     }
+  } catch {
+    // Ignore
+  }
+}
+
+function loadReadingModeFlag(): boolean {
+  try {
+    const saved = window.localStorage.getItem(NOTES_VIEW_MODE_KEY)
+    if (saved === "read") return true
+    if (saved === "edit") return false
+  } catch {
+    // Ignore
+  }
+  return window.matchMedia?.("(max-width: 820px), (pointer: coarse)").matches ?? false
+}
+
+function saveReadingModeFlag(reading: boolean): void {
+  try {
+    window.localStorage.setItem(NOTES_VIEW_MODE_KEY, reading ? "read" : "edit")
   } catch {
     // Ignore
   }
@@ -487,6 +513,8 @@ const BACKUP_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16
 const CALLOUT_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.2" y="2.4" width="11.6" height="11.2" rx="1.8"/><path d="M5.2 2.4v11.2M7.8 6h3.8M7.8 8.8h3.8"/></svg>`
 const MENU_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M2.5 4h11M2.5 8h11M2.5 12h11"/></svg>`
 const CHEVRON_DOWN_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>`
+const BOOK_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 3.2h4.2c1 0 1.8.6 1.8 1.5V13c0-.7-.8-1.2-1.8-1.2H2V3.2zm12 0H9.8c-1 0-1.8.6-1.8 1.5V13c0-.7.8-1.2 1.8-1.2H14V3.2z"/></svg>`
+const PENCIL_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.6 2.2a1.4 1.4 0 0 1 2 2L5.4 12.4 2.2 13.4l1-3.2L11.6 2.2z"/><path d="M9.8 4l2.2 2.2"/></svg>`
 
 class CollabNotesController {
   private readonly root: HTMLElement
@@ -501,6 +529,8 @@ class CollabNotesController {
   private authError = ""
 
   private isFullscreen = loadFullscreenFlag()
+  private isReadingMode = loadReadingModeFlag()
+  private sessionCanEdit = true
   private notesTheme: NotesTheme = loadNotesTheme()
 
   private viewingUid: string | null = null
@@ -548,6 +578,9 @@ class CollabNotesController {
   private listEl: HTMLElement | null = null
   private editorColEl: HTMLElement | null = null
   private toolbarEl: HTMLElement | null = null
+  private viewModeBtnEl: HTMLButtonElement | null = null
+  private docTitleInputEl: HTMLInputElement | null = null
+  private docDeleteBtnEl: HTMLButtonElement | null = null
   private fontSizeSelectEl: HTMLSelectElement | null = null
   private textColorIndicatorEl: HTMLElement | null = null
   private highlightIndicatorEl: HTMLElement | null = null
@@ -584,6 +617,16 @@ class CollabNotesController {
     this.db = db
 
     this.renderLoading("Проверяем авторизацию...")
+    void getRedirectResult(auth).catch((err) => {
+      if (this.destroyed) return
+      const code = (err as { code?: string })?.code
+      if (code && code !== "auth/no-auth-event") {
+        this.authError = formatFirebaseError(err)
+        if (!this.currentUser) {
+          this.renderForAuthState()
+        }
+      }
+    })
     this.authUnsub = onAuthStateChanged(
       auth,
       async (user) => {
@@ -774,6 +817,63 @@ class CollabNotesController {
     const label = title?.trim() || (this.mode === "shared" ? "Разделы партии" : "Страницы")
     this.mobileNavTitleEl.textContent = label
     this.mobileNavTitleEl.title = label
+  }
+
+  private isEffectiveReadOnly(): boolean {
+    return !this.sessionCanEdit || this.isReadingMode
+  }
+
+  private updateViewModeUi(): void {
+    const effectiveReadOnly = this.isEffectiveReadOnly()
+    if (this.appEl) {
+      this.appEl.dataset.viewMode = effectiveReadOnly ? "read" : "edit"
+    }
+    if (this.viewModeBtnEl) {
+      if (!this.sessionCanEdit) {
+        this.viewModeBtnEl.style.display = "none"
+      } else {
+        this.viewModeBtnEl.style.display = ""
+        this.viewModeBtnEl.classList.toggle("is-reading", this.isReadingMode)
+        this.viewModeBtnEl.setAttribute("aria-pressed", this.isReadingMode ? "true" : "false")
+        if (this.isReadingMode) {
+          this.viewModeBtnEl.innerHTML = `${PENCIL_ICON_SVG}<span>Правка</span>`
+          this.viewModeBtnEl.title = "Режим чтения (защита от случайных правок). Нажмите, чтобы редактировать"
+        } else {
+          this.viewModeBtnEl.innerHTML = `${BOOK_ICON_SVG}<span>Чтение</span>`
+          this.viewModeBtnEl.title = "Режим редактирования. Нажмите, чтобы перейти в режим чтения"
+        }
+      }
+    }
+    if (this.toolbarEl) {
+      if (effectiveReadOnly) {
+        this.closeToolbarPopovers()
+      }
+      this.toolbarEl.style.display = effectiveReadOnly ? "none" : ""
+    }
+    if (this.docTitleInputEl) {
+      this.docTitleInputEl.disabled = effectiveReadOnly
+      this.docTitleInputEl.readOnly = effectiveReadOnly
+    }
+    if (this.docDeleteBtnEl) {
+      this.docDeleteBtnEl.style.display = effectiveReadOnly ? "none" : ""
+    }
+    if (this.session.editor) {
+      if (this.session.editor.isEditable !== !effectiveReadOnly) {
+        this.session.editor.setEditable(!effectiveReadOnly)
+      }
+    }
+    if (this.session.board) {
+      this.session.board.setReadOnly(effectiveReadOnly)
+    }
+  }
+
+  private setReadingMode(next: boolean): void {
+    this.isReadingMode = next
+    saveReadingModeFlag(next)
+    if (next && this.session.editor) {
+      this.session.editor.commands.blur()
+    }
+    this.updateViewModeUi()
   }
 
   private updateThemeButton(): void {
@@ -990,18 +1090,35 @@ class CollabNotesController {
         ? "Войдите через Google, чтобы редактировать общие заметки и доски Excalidraw вместе с партией."
         : "Войдите через Google, чтобы открыть свою приватную папку заметок и досок."
 
+    const loginActions = document.createElement("div")
+    loginActions.style.display = "flex"
+    loginActions.style.flexDirection = "column"
+    loginActions.style.alignItems = "center"
+    loginActions.style.gap = "0.55rem"
+
     const loginBtn = document.createElement("button")
     loginBtn.type = "button"
     loginBtn.className = "hd-notes-btn hd-notes-btn--primary"
     loginBtn.textContent = "Войти через Google"
-    loginBtn.addEventListener("click", async () => {
+
+    const redirectBtn = document.createElement("button")
+    redirectBtn.type = "button"
+    redirectBtn.className = "hd-notes-btn hd-notes-btn--ghost hd-notes-btn--sm"
+    redirectBtn.textContent = "Войти без всплывающего окна (если блокируется)"
+
+    const startAuth = async (preferRedirect: boolean) => {
       if (!this.auth) return
       this.authError = ""
       loginBtn.disabled = true
-      loginBtn.textContent = "Открываем Google..."
+      redirectBtn.disabled = true
+      loginBtn.textContent = preferRedirect ? "Переход в Google..." : "Открываем Google..."
       const provider = new GoogleAuthProvider()
       provider.setCustomParameters({ prompt: "select_account" })
       try {
+        if (preferRedirect) {
+          await signInWithRedirect(this.auth, provider)
+          return
+        }
         await signInWithPopup(this.auth, provider)
       } catch (err) {
         const code = (err as { code?: string })?.code
@@ -1012,9 +1129,16 @@ class CollabNotesController {
         this.authError = formatFirebaseError(err)
         this.renderLoginGate()
       }
-    })
+    }
 
-    gate.append(heading, desc, loginBtn)
+    loginBtn.addEventListener("click", () => void startAuth(false))
+    redirectBtn.addEventListener("click", () => void startAuth(true))
+
+    loginActions.appendChild(loginBtn)
+    if (this.authError) {
+      loginActions.appendChild(redirectBtn)
+    }
+    gate.append(heading, desc, loginActions)
 
     if (this.authError) {
       const errBox = document.createElement("div")
@@ -2214,6 +2338,7 @@ class CollabNotesController {
     if (!this.editorColEl || !this.db || !this.currentUser) return
 
     this.isSupersededState = false
+    this.sessionCanEdit = !cfg.readOnly
     this.updateMobileNavSummary(cfg.title)
     this.teardownSession()
     this.editorColEl.innerHTML = ""
@@ -2248,8 +2373,10 @@ class CollabNotesController {
           titleInput.blur()
         }
       })
+      this.docTitleInputEl = titleInput
       docHeader.appendChild(titleInput)
     } else {
+      this.docTitleInputEl = null
       const heading = document.createElement("h3")
       heading.className = "hd-notes-doc-title"
       heading.textContent = cfg.title
@@ -2270,6 +2397,17 @@ class CollabNotesController {
       this.lastPeersSignature = ""
     }
 
+    if (!cfg.readOnly) {
+      const viewModeBtn = document.createElement("button")
+      viewModeBtn.type = "button"
+      viewModeBtn.className = "hd-notes-view-toggle"
+      viewModeBtn.addEventListener("click", () => this.setReadingMode(!this.isReadingMode))
+      this.viewModeBtnEl = viewModeBtn
+      docActions.appendChild(viewModeBtn)
+    } else {
+      this.viewModeBtnEl = null
+    }
+
     if (cfg.onDelete) {
       const delBtn = document.createElement("button")
       delBtn.type = "button"
@@ -2278,11 +2416,16 @@ class CollabNotesController {
       delBtn.addEventListener("click", () => {
         void cfg.onDelete?.()
       })
+      this.docDeleteBtnEl = delBtn
       docActions.appendChild(delBtn)
+    } else {
+      this.docDeleteBtnEl = null
     }
 
     docHeader.appendChild(docActions)
     this.editorColEl.appendChild(docHeader)
+
+    const effectiveReadOnly = this.isEffectiveReadOnly()
 
     const ydoc = new Y.Doc()
     const provider = new FirebaseYjsProvider({
@@ -2319,7 +2462,7 @@ class CollabNotesController {
         container: canvasHost,
         ydoc,
         provider,
-        readOnly: cfg.readOnly,
+        readOnly: effectiveReadOnly,
         title: cfg.title,
         enableAwareness: cfg.enableAwareness,
         theme: this.notesTheme,
@@ -2334,6 +2477,7 @@ class CollabNotesController {
         ownerUid: cfg.ownerUid,
         kind: "canvas",
       }
+      this.updateViewModeUi()
       return
     }
 
@@ -2462,7 +2606,7 @@ class CollabNotesController {
     }
 
     const updateMention = (ed: Editor) => {
-      if (cfg.readOnly || !ed.isFocused) {
+      if (this.isEffectiveReadOnly() || !ed.isFocused) {
         closeMention()
         return
       }
@@ -2510,7 +2654,7 @@ class CollabNotesController {
 
     const editor = new Editor({
       element: surface,
-      editable: !cfg.readOnly,
+      editable: !effectiveReadOnly,
       extensions,
       editorProps: {
         handleKeyDown: (_view, event) => {
@@ -2542,7 +2686,7 @@ class CollabNotesController {
           return false
         },
         handlePaste: (_view, event) => {
-          if (cfg.readOnly) return false
+          if (this.isEffectiveReadOnly()) return false
           const files = Array.from(event.clipboardData?.files || []).filter((f) =>
             f.type.startsWith("image/"),
           )
@@ -2552,7 +2696,7 @@ class CollabNotesController {
           return true
         },
         handleDrop: (view, event) => {
-          if (cfg.readOnly) return false
+          if (this.isEffectiveReadOnly()) return false
           const files = Array.from(event.dataTransfer?.files || []).filter((f) =>
             f.type.startsWith("image/"),
           )
@@ -2598,7 +2742,7 @@ class CollabNotesController {
           // Ignore malformed href
         }
       }
-      if (e.target === surface && !cfg.readOnly) {
+      if (e.target === surface && !this.isEffectiveReadOnly()) {
         editor.commands.focus("end")
       }
     })
@@ -2615,6 +2759,7 @@ class CollabNotesController {
 
     this.buildToolbar(editor, cfg.readOnly)
     this.refreshToolbar(editor)
+    this.updateViewModeUi()
   }
 
   private async insertImageFiles(editor: Editor, files: File[]): Promise<void> {
@@ -3403,6 +3548,12 @@ class CollabNotesController {
     if (this.peersEl) {
       this.peersEl.innerHTML = ""
       this.peersEl = null
+    }
+    this.viewModeBtnEl = null
+    this.docTitleInputEl = null
+    this.docDeleteBtnEl = null
+    if (this.appEl) {
+      delete this.appEl.dataset.viewMode
     }
   }
 
