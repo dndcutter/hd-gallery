@@ -1,0 +1,48 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "notes": {
+      "nicknames": {
+        ".read": "auth != null && auth.token.email_verified == true && auth.token.email.matches(/^(master@example\\.com|player1@example\\.com|player2@example\\.com)$/i)",
+        ".write": "auth != null && auth.token.email_verified == true && auth.token.email == 'master@example.com'"
+      },
+      "storage": {
+        ".read": "auth != null && auth.token.email_verified == true && auth.token.email == 'master@example.com'",
+        "$docKey": {
+          ".write": "auth != null && auth.token.email_verified == true && auth.token.email.matches(/^(master@example\\.com|player1@example\\.com|player2@example\\.com)$/i)",
+          ".validate": "newData.isNumber() && newData.val() >= 0"
+        }
+      },
+      "traffic": {
+        ".read": "auth != null && auth.token.email_verified == true && auth.token.email == 'master@example.com'",
+        "$month": {
+          "downloadBytes": {
+            ".write": "auth != null && auth.token.email_verified == true && auth.token.email.matches(/^(master@example\\.com|player1@example\\.com|player2@example\\.com)$/i)",
+            ".validate": "newData.isNumber() && newData.val() >= (data.exists() ? data.val() : 0)"
+          }
+        }
+      },
+      "shared": {
+        "$noteId": {
+          ".read": "auth != null && auth.token.email_verified == true && auth.token.email.matches(/^(master@example\\.com|player1@example\\.com|player2@example\\.com)$/i)",
+          ".write": "auth != null && auth.token.email_verified == true && auth.token.email.matches(/^(master@example\\.com|player1@example\\.com|player2@example\\.com)$/i)",
+          ".validate": "$noteId.matches(/^[a-z0-9-]+$/)"
+        }
+      },
+      "players": {
+        ".read": "auth != null && auth.token.email_verified == true && auth.token.email == 'master@example.com'",
+        "$uid": {
+          ".read": "auth != null && auth.token.email_verified == true && auth.token.email.matches(/^(master@example\\.com|player1@example\\.com|player2@example\\.com)$/i) && (auth.uid === $uid || auth.token.email == 'master@example.com')",
+          ".write": "auth != null && auth.token.email_verified == true && auth.token.email.matches(/^(master@example\\.com|player1@example\\.com|player2@example\\.com)$/i) && (auth.uid === $uid || auth.token.email == 'master@example.com')"
+        }
+      },
+      "personal": {
+        "$uid": {
+          ".read": "auth != null && auth.token.email_verified == true && auth.token.email.matches(/^(master@example\\.com|player1@example\\.com|player2@example\\.com)$/i) && (auth.uid === $uid || auth.token.email == 'master@example.com')",
+          ".write": "auth != null && auth.token.email_verified == true && auth.token.email.matches(/^(master@example\\.com|player1@example\\.com|player2@example\\.com)$/i) && (auth.uid === $uid || auth.token.email == 'master@example.com')"
+        }
+      }
+    }
+  }
+}
