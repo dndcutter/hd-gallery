@@ -862,6 +862,8 @@ const divinationCSS = `
   z-index: 10060;
   width: 270px;
   max-width: calc(100vw - 24px);
+  max-height: calc(100vh - 20px);
+  overflow-y: auto;
   padding: 0.7rem 0.85rem;
   border-radius: 10px;
   background: var(--light);
