@@ -638,26 +638,6 @@ article.pc-gallery .npc-card h3 {
   scroll-margin-top: 320px;
 }
 
-@keyframes npcTargetGlow {
-  0%, 100% {
-    border-color: var(--manor-gold);
-    box-shadow: 0 0 0 2px rgba(212, 175, 55, 0.35), 0 0 22px rgba(212, 175, 55, 0.45);
-  }
-  50% {
-    border-color: #f3d577;
-    box-shadow: 0 0 0 3px rgba(243, 213, 119, 0.58), 0 0 32px rgba(243, 213, 119, 0.72);
-  }
-}
-
-:root[saved-theme="dark"] article.npc-gallery .npc-card.is-target-highlight,
-:root[saved-theme="dark"] article.pc-gallery .npc-card.is-target-highlight,
-article.npc-gallery .npc-card.is-target-highlight,
-article.pc-gallery .npc-card.is-target-highlight {
-  border-color: #e6c15a !important;
-  box-shadow: 0 0 0 2px rgba(212, 175, 55, 0.45), 0 0 24px rgba(212, 175, 55, 0.55) !important;
-  animation: npcTargetGlow 1.6s ease-in-out infinite !important;
-}
-
 article.npc-gallery .npc-card.is-target-highlight .npc-portrait img,
 article.npc-gallery .npc-card.is-target-highlight .npc-portrait-placeholder,
 article.pc-gallery .npc-card.is-target-highlight .npc-portrait img,
@@ -926,67 +906,19 @@ function initCharacterGallery() {
         block.remove();
       }
 
+      card.dataset.targetCard = "true";
       if (h.id) {
         card.dataset.charId = h.id;
+        card.dataset.anchorId = h.id;
       }
 
       grid.appendChild(card);
     });
   });
 
-  function focusCharacterCardFromHash(explicitHash) {
-    const rawHash = typeof explicitHash === "string" ? explicitHash : window.location.hash;
-    if (!rawHash || rawHash === "#") return;
-
-    let hashId = rawHash.replace(/^#/, "");
-    try {
-      hashId = decodeURIComponent(hashId);
-    } catch {
-      // Keep raw hashId if malformed encoding
-    }
-    const normalized = hashId.trim().toLowerCase();
-    if (!normalized) return;
-
-    const allCards = Array.from(document.querySelectorAll("article.npc-gallery .npc-card, article.pc-gallery .npc-card"));
-    const targetCard = allCards.find(c => {
-      const cid = (c.dataset.charId || "").toLowerCase();
-      if (cid === normalized) return true;
-      const heading = c.querySelector("h2[id], h3[id]");
-      return Boolean(heading && heading.id.toLowerCase() === normalized);
-    });
-    if (!targetCard) return;
-
-    clearTimeout(window.__hdCardHighlightTimer);
-    allCards.forEach(c => c.classList.remove("is-target-highlight"));
-    targetCard.classList.add("is-target-highlight");
-
-    requestAnimationFrame(() => {
-      targetCard.scrollIntoView({ behavior: "smooth", block: "center" });
-    });
-
-    window.__hdCardHighlightTimer = setTimeout(() => {
-      targetCard.classList.remove("is-target-highlight");
-    }, 5000);
+  if (typeof window.__hdFocusTarget === "function") {
+    window.__hdFocusTarget();
   }
-
-  if (!window.__hdGalleryHashBound) {
-    window.__hdGalleryHashBound = true;
-    window.addEventListener("hashchange", () => focusCharacterCardFromHash());
-    document.addEventListener("click", (e) => {
-      const a = e.target && e.target.closest ? e.target.closest("a[href*='#']") : null;
-      if (!a) return;
-      try {
-        const url = new URL(a.href, window.location.href);
-        if (url.pathname === window.location.pathname && url.hash) {
-          setTimeout(() => focusCharacterCardFromHash(url.hash), 0);
-        }
-      } catch {
-        // Ignore invalid URL
-      }
-    });
-  }
-
-  focusCharacterCardFromHash();
 }
 
 function getBaseUrl() {

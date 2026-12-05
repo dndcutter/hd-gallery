@@ -832,23 +832,6 @@ const divinationCSS = `
   color: var(--darkgray);
 }
 
-@keyframes divinationTargetGlow {
-  0%, 100% {
-    border-color: var(--manor-gold);
-    box-shadow: 0 0 0 2px rgba(212, 175, 55, 0.35), 0 0 20px rgba(212, 175, 55, 0.45);
-  }
-  50% {
-    border-color: #f3d577;
-    box-shadow: 0 0 0 3px rgba(243, 213, 119, 0.6), 0 0 30px rgba(243, 213, 119, 0.75);
-  }
-}
-
-.divination-page .is-target-highlight {
-  border-color: #e6c15a !important;
-  border-style: solid !important;
-  animation: divinationTargetGlow 1.6s ease-in-out infinite !important;
-}
-
 .divination-popover {
   position: fixed;
   z-index: 10060;
@@ -1229,6 +1212,7 @@ async function initDivinationPage() {
             const card = document.createElement("div");
             card.className = "major-emblem-pill";
             card.dataset.major = meta.key;
+            card.dataset.targetCard = "true";
             if (h.id) card.dataset.anchorId = h.id;
 
             const icon = document.createElement("div");
@@ -1260,6 +1244,7 @@ async function initDivinationPage() {
 
             const card = document.createElement("div");
             card.className = "minor-emblem-item";
+            card.dataset.targetCard = "true";
             if (h.id) card.dataset.anchorId = h.id;
             card.appendChild(h);
 
@@ -1380,6 +1365,7 @@ async function initDivinationPage() {
 
         const readingCard = document.createElement("div");
         readingCard.className = "divination-reading-card";
+        readingCard.dataset.targetCard = "true";
         if (h.id) readingCard.dataset.anchorId = h.id;
 
         const head = document.createElement("div");
@@ -1625,59 +1611,9 @@ async function initDivinationPage() {
     }
   });
 
-  function focusDivinationTarget(explicitHash) {
-    const rawHash = typeof explicitHash === "string" ? explicitHash : window.location.hash;
-    if (!rawHash || rawHash === "#") return;
-
-    let hashId = rawHash.replace(/^#/, "");
-    try {
-      hashId = decodeURIComponent(hashId);
-    } catch {
-      // Keep raw hashId
-    }
-    const normalized = hashId.trim().toLowerCase();
-    if (!normalized) return;
-
-    const allTargets = Array.from(document.querySelectorAll("article.divination-page .major-emblem-pill, article.divination-page .minor-emblem-item, article.divination-page .divination-reading-card"));
-    const targetCard = allTargets.find(c => {
-      const cid = (c.dataset.anchorId || "").toLowerCase();
-      if (cid === normalized) return true;
-      const heading = c.querySelector("h2[id], h3[id]");
-      return Boolean(heading && heading.id.toLowerCase() === normalized);
-    });
-    if (!targetCard) return;
-
-    clearTimeout(window.__hdDivHighlightTimer);
-    allTargets.forEach(c => c.classList.remove("is-target-highlight"));
-    targetCard.classList.add("is-target-highlight");
-
-    requestAnimationFrame(() => {
-      targetCard.scrollIntoView({ behavior: "smooth", block: "center" });
-    });
-
-    window.__hdDivHighlightTimer = setTimeout(() => {
-      targetCard.classList.remove("is-target-highlight");
-    }, 5000);
+  if (typeof window.__hdFocusTarget === "function") {
+    window.__hdFocusTarget();
   }
-
-  if (!window.__hdDivHashBound) {
-    window.__hdDivHashBound = true;
-    window.addEventListener("hashchange", () => focusDivinationTarget());
-    document.addEventListener("click", (e) => {
-      const a = e.target && e.target.closest ? e.target.closest("a[href*='#']") : null;
-      if (!a) return;
-      try {
-        const url = new URL(a.href, window.location.href);
-        if (url.pathname === window.location.pathname && url.hash) {
-          setTimeout(() => focusDivinationTarget(url.hash), 0);
-        }
-      } catch {
-        // Ignore invalid URL
-      }
-    });
-  }
-
-  focusDivinationTarget();
 
   const onDocClick = (e) => {
     if (!pop.classList.contains("is-open")) return;
