@@ -599,12 +599,18 @@ class CollabNotesController {
     const hash = window.location.hash
     const search = window.location.search
     if (
+      /(?:^|[#&])mode=shared(?:&|$)/i.test(hash) ||
+      /(?:^|[?&])mode=shared(?:&|$)/i.test(search) ||
+      /(?:^|[#&])note=[^&]+/i.test(hash)
+    ) {
+      this.mode = "shared"
+    } else if (
       /(?:^|[#&])mode=personal(?:&|$)/i.test(hash) ||
       /(?:^|[?&])mode=personal(?:&|$)/i.test(search)
     ) {
       this.mode = "personal"
     } else {
-      this.mode = root.dataset.mode === "personal" ? "personal" : "shared"
+      this.mode = root.dataset.mode === "shared" ? "shared" : "personal"
     }
 
     this.init()
@@ -948,8 +954,8 @@ class CollabNotesController {
     this.teardownPersonalMeta()
     this.teardownSession()
     const nextUrl =
-      nextMode === "personal"
-        ? "#mode=personal"
+      nextMode === "shared"
+        ? "#mode=shared"
         : window.location.pathname + window.location.search
     window.history.replaceState(null, "", nextUrl)
     this.renderForAuthState()
@@ -965,19 +971,19 @@ class CollabNotesController {
     const switcher = document.createElement("div")
     switcher.className = "hd-notes-mode-switch"
 
-    const sharedBtn = document.createElement("button")
-    sharedBtn.type = "button"
-    sharedBtn.className = `hd-notes-mode-link${this.mode === "shared" ? " is-active" : ""}`
-    sharedBtn.textContent = "Общие заметки"
-    sharedBtn.addEventListener("click", () => this.switchMode("shared"))
-
     const personalBtn = document.createElement("button")
     personalBtn.type = "button"
     personalBtn.className = `hd-notes-mode-link${this.mode === "personal" ? " is-active" : ""}`
     personalBtn.textContent = "Личная папка"
     personalBtn.addEventListener("click", () => this.switchMode("personal"))
 
-    switcher.append(sharedBtn, personalBtn)
+    const sharedBtn = document.createElement("button")
+    sharedBtn.type = "button"
+    sharedBtn.className = `hd-notes-mode-link${this.mode === "shared" ? " is-active" : ""}`
+    sharedBtn.textContent = "Общие заметки"
+    sharedBtn.addEventListener("click", () => this.switchMode("shared"))
+
+    switcher.append(personalBtn, sharedBtn)
     left.appendChild(switcher)
 
     if (withWorkspaceControls) {
@@ -3834,7 +3840,7 @@ export function mountCollabNotes(): () => void {
   if (!root) {
     root = document.createElement("div")
     root.dataset.collabNotes = "true"
-    root.dataset.mode = article.classList.contains("collab-notes-personal") ? "personal" : "shared"
+    root.dataset.mode = article.classList.contains("collab-notes-shared") ? "shared" : "personal"
     article.appendChild(root)
   }
 
