@@ -282,7 +282,13 @@ export class FirebaseYjsProvider {
       uid: this.opts.uid,
       ts: Date.now(),
       startedAt: serverTimestamp(),
-    }).catch(() => undefined)
+    })
+      .then(() => {
+        if (this.destroyed) {
+          void remove(this.localPresenceRef).catch(() => undefined)
+        }
+      })
+      .catch(() => undefined)
 
     const isRemoteNewer = (remoteStartedAt: number, remoteClientId: number): boolean => {
       if (this.localServerStartedAt === null) return false
@@ -303,22 +309,34 @@ export class FirebaseYjsProvider {
       if (snap.key === String(this.ydoc.clientID)) {
         if (val && typeof val.startedAt === "number") {
           this.localServerStartedAt = val.startedAt
-          for (const [otherKey, otherStarted] of this.remoteSameUidStartedAt.entries()) {
+          for (const [otherKey, otherStarted] of Array.from(this.remoteSameUidStartedAt.entries())) {
             if (isRemoteNewer(otherStarted, Number(otherKey))) {
               triggerSuperseded()
               return
             }
+            this.remoteSameUidStartedAt.delete(otherKey)
+            void remove(child(this.presenceRootRef, otherKey)).catch(() => undefined)
           }
         }
         return
       }
 
-      if (val && val.uid === this.opts.uid && typeof val.startedAt === "number") {
-        this.remoteSameUidStartedAt.set(snap.key, val.startedAt)
-        if (isRemoteNewer(val.startedAt, Number(snap.key))) {
-          triggerSuperseded()
-          return
+      if (val && val.uid === this.opts.uid) {
+        if (typeof val.startedAt === "number") {
+          if (isRemoteNewer(val.startedAt, Number(snap.key))) {
+            this.remoteSameUidStartedAt.set(snap.key, val.startedAt)
+            triggerSuperseded()
+            return
+          }
+          if (this.localServerStartedAt !== null) {
+            void remove(child(this.presenceRootRef, snap.key)).catch(() => undefined)
+          } else {
+            this.remoteSameUidStartedAt.set(snap.key, val.startedAt)
+          }
+        } else {
+          void remove(child(this.presenceRootRef, snap.key)).catch(() => undefined)
         }
+        return
       }
 
       if (val && typeof val.data === "string" && val.data.length > 0) {
@@ -366,7 +384,13 @@ export class FirebaseYjsProvider {
               data: b64,
               uid: this.opts.uid,
               ts: Date.now(),
-            }).catch(() => undefined)
+            })
+              .then(() => {
+                if (this.destroyed) {
+                  void remove(this.localPresenceRef).catch(() => undefined)
+                }
+              })
+              .catch(() => undefined)
           }
         }
       } else if (changes.removed.includes(localId)) {
@@ -531,7 +555,6 @@ export class FirebaseYjsProvider {
       try {
         removeAwarenessStates(this.awareness, [this.ydoc.clientID], "local")
         void remove(this.localPresenceRef).catch(() => undefined)
-        void onDisconnect(this.localPresenceRef).cancel().catch(() => undefined)
       } catch {
         // Ignore
       }

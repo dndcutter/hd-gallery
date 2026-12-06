@@ -1431,6 +1431,9 @@ class CollabNotesController {
         list.sort((a, b) => a.displayName.localeCompare(b.displayName, "ru"))
         this.players = list
         this.renderDmPlayerSelect()
+        for (const p of list) {
+          void this.ensurePlayerSheet(p.uid, false, false)
+        }
       },
       (err) => {
         this.setStatus("error", formatFirebaseError(err))
@@ -1981,26 +1984,14 @@ class CollabNotesController {
         const hasSheet = items.some(
           (n) => n.id === CHARACTER_PROFILE_NOTE_ID || n.kind === "sheet",
         )
-        if (
-          !hasSheet &&
+        if (hasSheet) {
+          this.ensuredSheetUids.add(targetUid)
+        } else if (
           this.db &&
           this.canEditTargetFolder(targetUid) &&
           !this.ensuredSheetUids.has(targetUid)
         ) {
-          this.ensuredSheetUids.add(targetUid)
-          const now = Date.now()
-          void set(
-            ref(this.db, `notes/personal/${targetUid}/meta/${CHARACTER_PROFILE_NOTE_ID}`),
-            {
-              title: "Биография",
-              kind: "sheet",
-              order: -9999,
-              createdAt: now,
-              updatedAt: now,
-            },
-          ).catch(() => {
-            this.ensuredSheetUids.delete(targetUid)
-          })
+          void this.ensurePlayerSheet(targetUid, true, true)
         }
 
         const currentStillExists = items.some((n) => n.id === this.activeNoteId)
@@ -2243,7 +2234,16 @@ class CollabNotesController {
       canvasBtn.textContent = "+ Создать доску Excalidraw"
       canvasBtn.addEventListener("click", () => void this.createPersonalItem("canvas"))
 
-      actions.append(docBtn, canvasBtn)
+      const sheetBtn = document.createElement("button")
+      sheetBtn.type = "button"
+      sheetBtn.className = "hd-notes-btn"
+      sheetBtn.textContent = "+ Лист «Биография»"
+      sheetBtn.addEventListener("click", () => {
+        this.ensuredSheetUids.delete(ownerUid)
+        void this.ensurePlayerSheet(ownerUid, false, true)
+      })
+
+      actions.append(sheetBtn, docBtn, canvasBtn)
       gate.appendChild(actions)
     }
 
@@ -2262,6 +2262,51 @@ class CollabNotesController {
       ? `Режим Мастера (редактирование) — папка игрока: ${label}`
       : `Режим просмотра Мастера (только чтение) — заметки игрока: ${label}`
     this.editorColEl.appendChild(banner)
+  }
+
+  private async ensurePlayerSheet(
+    targetUid: string,
+    skipExistsCheck: boolean,
+    reportError: boolean,
+  ): Promise<void> {
+    if (!this.db || !this.canEditTargetFolder(targetUid)) return
+    if (this.ensuredSheetUids.has(targetUid)) return
+    this.ensuredSheetUids.add(targetUid)
+
+    try {
+      if (!skipExistsCheck) {
+        const metaSnap = await get(ref(this.db, `notes/personal/${targetUid}/meta`))
+        if (metaSnap.exists()) {
+          let found = false
+          metaSnap.forEach((childSnap) => {
+            const val = childSnap.val() as Partial<PersonalNoteMeta> | null
+            if (childSnap.key === CHARACTER_PROFILE_NOTE_ID || val?.kind === "sheet") {
+              found = true
+              return true
+            }
+            return false
+          })
+          if (found) return
+        }
+      }
+
+      const now = Date.now()
+      await set(
+        ref(this.db, `notes/personal/${targetUid}/meta/${CHARACTER_PROFILE_NOTE_ID}`),
+        {
+          title: "Биография",
+          kind: "sheet",
+          order: -9999,
+          createdAt: now,
+          updatedAt: now,
+        },
+      )
+    } catch (err) {
+      this.ensuredSheetUids.delete(targetUid)
+      if (reportError) {
+        this.setStatus("error", formatFirebaseError(err))
+      }
+    }
   }
 
   private async createPersonalItem(kind: NoteKind): Promise<void> {
@@ -3650,7 +3695,8 @@ class CollabNotesController {
 
     for (const p of peers) {
       if (localClientId !== undefined && p.clientId === localClientId) continue
-      const key = p.uid && p.uid !== this.currentUser?.uid ? p.uid : String(p.clientId)
+      if (p.uid && this.currentUser && p.uid === this.currentUser.uid) continue
+      const key = p.uid || String(p.clientId)
       if (seen.has(key)) continue
       seen.add(key)
       visible.push(p)
@@ -3671,10 +3717,7 @@ class CollabNotesController {
       dot.style.backgroundColor = p.color
 
       const label = document.createElement("span")
-      label.textContent =
-        p.uid && this.currentUser && p.uid === this.currentUser.uid
-          ? `${p.name} (другая вкладка)`
-          : p.name
+      label.textContent = p.name
 
       pill.append(dot, label)
       this.peersEl.appendChild(pill)
