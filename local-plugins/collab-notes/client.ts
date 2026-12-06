@@ -418,7 +418,8 @@ function loadSiteLinkTargets(): Promise<SiteLinkTarget[]> {
       for (const [slug, info] of Object.entries(
         contentData as Record<string, { title?: string }>,
       )) {
-        if (!slug || slug.startsWith("заметки/")) continue
+        const slugLower = slug.toLowerCase()
+        if (!slug || slugLower === "заметки" || slugLower.startsWith("заметки/")) continue
         const title = info?.title || slug
         const href = slug === "index" ? base : `${base}${slug}`
         if (seenHrefs.has(href)) continue
@@ -518,9 +519,7 @@ const PENCIL_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16
 
 class CollabNotesController {
   private readonly root: HTMLElement
-  private readonly mode: NotesMode
-  private readonly sharedHref: string
-  private readonly personalHref: string
+  private mode: NotesMode
 
   private auth: Auth | null = null
   private db: Database | null = null
@@ -591,10 +590,16 @@ class CollabNotesController {
 
   constructor(root: HTMLElement) {
     this.root = root
-    this.mode = root.dataset.mode === "personal" ? "personal" : "shared"
-    const base = getBaseUrl()
-    this.sharedHref = root.dataset.sharedHref || `${base}заметки/общие-заметки`
-    this.personalHref = root.dataset.personalHref || `${base}заметки/личные-заметки`
+    const hash = window.location.hash
+    const search = window.location.search
+    if (
+      /(?:^|[#&])mode=personal(?:&|$)/i.test(hash) ||
+      /(?:^|[?&])mode=personal(?:&|$)/i.test(search)
+    ) {
+      this.mode = "personal"
+    } else {
+      this.mode = root.dataset.mode === "personal" ? "personal" : "shared"
+    }
 
     this.init()
   }
@@ -919,6 +924,22 @@ class CollabNotesController {
     window.dispatchEvent(new Event("resize"))
   }
 
+  private switchMode(nextMode: NotesMode): void {
+    if (this.mode === nextMode) return
+    this.mode = nextMode
+    this.activeNoteId = null
+    this.viewingUid = this.currentUser?.uid || null
+    this.teardownPlayersSub()
+    this.teardownPersonalMeta()
+    this.teardownSession()
+    const nextUrl =
+      nextMode === "personal"
+        ? "#mode=personal"
+        : window.location.pathname + window.location.search
+    window.history.replaceState(null, "", nextUrl)
+    this.renderForAuthState()
+  }
+
   private renderTopBar(withWorkspaceControls: boolean): HTMLElement {
     const bar = document.createElement("div")
     bar.className = "hd-notes-topbar"
@@ -929,17 +950,19 @@ class CollabNotesController {
     const switcher = document.createElement("div")
     switcher.className = "hd-notes-mode-switch"
 
-    const sharedLink = document.createElement("a")
-    sharedLink.className = `hd-notes-mode-link${this.mode === "shared" ? " is-active" : ""}`
-    sharedLink.href = this.sharedHref
-    sharedLink.textContent = "Общие заметки"
+    const sharedBtn = document.createElement("button")
+    sharedBtn.type = "button"
+    sharedBtn.className = `hd-notes-mode-link${this.mode === "shared" ? " is-active" : ""}`
+    sharedBtn.textContent = "Общие заметки"
+    sharedBtn.addEventListener("click", () => this.switchMode("shared"))
 
-    const personalLink = document.createElement("a")
-    personalLink.className = `hd-notes-mode-link${this.mode === "personal" ? " is-active" : ""}`
-    personalLink.href = this.personalHref
-    personalLink.textContent = "Личная папка"
+    const personalBtn = document.createElement("button")
+    personalBtn.type = "button"
+    personalBtn.className = `hd-notes-mode-link${this.mode === "personal" ? " is-active" : ""}`
+    personalBtn.textContent = "Личная папка"
+    personalBtn.addEventListener("click", () => this.switchMode("personal"))
 
-    switcher.append(sharedLink, personalLink)
+    switcher.append(sharedBtn, personalBtn)
     left.appendChild(switcher)
 
     if (withWorkspaceControls) {

@@ -72,8 +72,82 @@ const collabNotesLoaderScript = `
     return loadPromise;
   }
 
+  function resolveNotesHref() {
+    try {
+      if (window.quartzStaticUrl) {
+        return new URL("../" + encodeURIComponent("Заметки"), window.quartzStaticUrl).href;
+      }
+    } catch {}
+    return "/" + encodeURIComponent("Заметки");
+  }
+
+  function ensureBookmarkButton() {
+    if (!document.body) return;
+    const isNotesPage = Boolean(document.querySelector("article.collab-notes-page"));
+    const notesHref = resolveNotesHref();
+    const sidebarLeft = document.querySelector(".page > #quartz-body > .sidebar.left");
+    let btn = document.querySelector("a.hd-notes-bookmark");
+    if (!btn) {
+      btn = document.createElement("a");
+      btn.className = "hd-notes-bookmark";
+      btn.innerHTML =
+        '<span class="hd-notes-bookmark-icon" aria-hidden="true">' +
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">' +
+        '<path d="M4.2 2.2h7.6a1 1 0 0 1 1 1v10.6L8 10.7l-4.8 3.1V3.2a1 1 0 0 1 1-1z"/>' +
+        "</svg>" +
+        "</span>" +
+        '<span class="hd-notes-bookmark-label">Заметки</span>';
+      btn.addEventListener("click", function (e) {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+        const onNotes = Boolean(document.querySelector("article.collab-notes-page"));
+        if (onNotes) {
+          e.preventDefault();
+          window.scrollTo({ top: 0, behavior: "smooth" });
+          return;
+        }
+        if (typeof window.spaNavigate === "function") {
+          e.preventDefault();
+          try {
+            window.spaNavigate(new URL(btn.href, window.location.href));
+          } catch {
+            window.location.assign(btn.href);
+          }
+        }
+      });
+    }
+
+    if (sidebarLeft) {
+      let slot = sidebarLeft.querySelector(":scope > .hd-notes-bookmark-slot");
+      if (!slot) {
+        slot = document.createElement("div");
+        slot.className = "hd-notes-bookmark-slot";
+        const explorer = sidebarLeft.querySelector(":scope > .explorer");
+        if (explorer) {
+          sidebarLeft.insertBefore(slot, explorer);
+        } else {
+          sidebarLeft.appendChild(slot);
+        }
+      }
+      if (btn.parentElement !== slot) {
+        slot.appendChild(btn);
+      }
+      btn.classList.remove("is-floating");
+    } else {
+      if (btn.parentElement !== document.body) {
+        document.body.appendChild(btn);
+      }
+      btn.classList.add("is-floating");
+    }
+
+    btn.setAttribute("href", notesHref);
+    btn.title = isNotesPage ? "Вы в разделе заметок" : "Открыть заметки партии";
+    btn.setAttribute("aria-label", btn.title);
+    btn.classList.toggle("is-current", isNotesPage);
+  }
+
   function initCollabNotesPage() {
     cleanupCurrent();
+    ensureBookmarkButton();
 
     const article = document.querySelector("article.collab-notes-page");
     if (!article) {
