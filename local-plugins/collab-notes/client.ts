@@ -49,12 +49,15 @@ import {
 } from "./notes-config"
 import { FirebaseYjsProvider, PeerPresence, SyncStatus } from "./firebase-yjs"
 import { ExcalidrawBoardController } from "./excalidraw-board"
+import { CharacterSheetController } from "./character-sheet"
 import { exportMasterBackupZip } from "./backup-export"
 import { CALLOUT_PRESETS, CalloutFold, ObsidianCallout } from "./callout-extension"
 
 type NotesMode = "shared" | "personal"
-type NoteKind = "doc" | "canvas"
+type NoteKind = "doc" | "canvas" | "sheet"
 type NotesTheme = "light" | "dark"
+
+const CHARACTER_PROFILE_NOTE_ID = "character-profile"
 
 interface PersonalNoteMeta {
   id: string
@@ -83,6 +86,7 @@ interface PlayerProfile {
 interface ActiveSession {
   editor: Editor | null
   board: ExcalidrawBoardController | null
+  sheet: CharacterSheetController | null
   provider: FirebaseYjsProvider | null
   ydoc: Y.Doc | null
   noteId: string | null
@@ -541,11 +545,13 @@ class CollabNotesController {
 
   private activeNoteId: string | null = null
   private personalNotes: PersonalNoteMeta[] = []
+  private ensuredSheetUids = new Set<string>()
   private personalMetaUnsub: (() => void) | null = null
   private authUnsub: (() => void) | null = null
   private session: ActiveSession = {
     editor: null,
     board: null,
+    sheet: null,
     provider: null,
     ydoc: null,
     noteId: null,
@@ -828,6 +834,12 @@ class CollabNotesController {
     return !this.sessionCanEdit || this.isReadingMode
   }
 
+  private getActiveEditor(): Editor | null {
+    if (this.session.editor) return this.session.editor
+    if (this.session.sheet) return this.session.sheet.getActiveEditor()
+    return null
+  }
+
   private updateViewModeUi(): void {
     const effectiveReadOnly = this.isEffectiveReadOnly()
     if (this.appEl) {
@@ -869,6 +881,9 @@ class CollabNotesController {
     }
     if (this.session.board) {
       this.session.board.setReadOnly(effectiveReadOnly)
+    }
+    if (this.session.sheet) {
+      this.session.sheet.setReadOnly(effectiveReadOnly)
     }
   }
 
@@ -1941,10 +1956,12 @@ class CollabNotesController {
           snap.forEach((childSnap) => {
             const val = childSnap.val() as Partial<PersonalNoteMeta> | null
             if (childSnap.key && val) {
+              const kind: NoteKind =
+                val.kind === "sheet" ? "sheet" : val.kind === "canvas" ? "canvas" : "doc"
               items.push({
                 id: childSnap.key,
                 title: val.title || "Без названия",
-                kind: val.kind === "canvas" ? "canvas" : "doc",
+                kind,
                 order: typeof val.order === "number" ? val.order : undefined,
                 createdAt: Number(val.createdAt || 0),
                 updatedAt: Number(val.updatedAt || 0),
@@ -1960,6 +1977,31 @@ class CollabNotesController {
           return (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt)
         })
         this.personalNotes = items
+
+        const hasSheet = items.some(
+          (n) => n.id === CHARACTER_PROFILE_NOTE_ID || n.kind === "sheet",
+        )
+        if (
+          !hasSheet &&
+          this.db &&
+          this.canEditTargetFolder(targetUid) &&
+          !this.ensuredSheetUids.has(targetUid)
+        ) {
+          this.ensuredSheetUids.add(targetUid)
+          const now = Date.now()
+          void set(
+            ref(this.db, `notes/personal/${targetUid}/meta/${CHARACTER_PROFILE_NOTE_ID}`),
+            {
+              title: "Биография",
+              kind: "sheet",
+              order: -9999,
+              createdAt: now,
+              updatedAt: now,
+            },
+          ).catch(() => {
+            this.ensuredSheetUids.delete(targetUid)
+          })
+        }
 
         const currentStillExists = items.some((n) => n.id === this.activeNoteId)
         if (!currentStillExists) {
@@ -2127,13 +2169,21 @@ class CollabNotesController {
         badge.className = "hd-notes-kind-badge"
         badge.textContent = "Доска"
         row.appendChild(badge)
+      } else if (note.kind === "sheet") {
+        const badge = document.createElement("span")
+        badge.className = "hd-notes-kind-badge hd-notes-kind-badge--sheet"
+        badge.textContent = "Персонаж"
+        row.appendChild(badge)
       }
 
       const sub = document.createElement("span")
       sub.className = "hd-notes-item-sub"
-      sub.textContent = formatDateShort(note.updatedAt || note.createdAt) || "Личная заметка"
-
-      btn.append(row, sub)
+      sub.textContent = formatDateShort(note.updatedAt || note.createdAt) || (note.kind === "sheet" ? "" : "Личная заметка")
+      if (sub.textContent) {
+        btn.append(row, sub)
+      } else {
+        btn.append(row)
+      }
       btn.addEventListener("click", () => {
         this.setMobileSidebarOpen(false)
         if (this.activeNoteId === note.id && this.session.ownerUid === ownerUid) return
@@ -2341,6 +2391,7 @@ class CollabNotesController {
   private openPersonalNote(note: PersonalNoteMeta, ownerUid: string): void {
     if (!this.currentUser) return
     const readOnly = !this.canEditTargetFolder(ownerUid)
+    const isPinnedSheet = note.id === CHARACTER_PROFILE_NOTE_ID || note.kind === "sheet"
     this.activeNoteId = note.id
     this.mountSession({
       noteId: note.id,
@@ -2353,7 +2404,7 @@ class CollabNotesController {
       readOnly,
       enableAwareness: true,
       onRename: readOnly ? undefined : (nextTitle) => this.renamePersonalNote(ownerUid, note.id, nextTitle),
-      onDelete: readOnly ? undefined : () => this.deletePersonalNote(ownerUid, note),
+      onDelete: readOnly || isPinnedSheet ? undefined : () => this.deletePersonalNote(ownerUid, note),
     })
   }
 
@@ -2494,12 +2545,64 @@ class CollabNotesController {
       this.session = {
         editor: null,
         board,
+        sheet: null,
         provider,
         ydoc,
         noteId: cfg.noteId,
         ownerUid: cfg.ownerUid,
         kind: "canvas",
       }
+      this.updateViewModeUi()
+      return
+    }
+
+    if (cfg.kind === "sheet") {
+      if (cfg.enableAwareness) {
+        provider.awareness.setLocalStateField("user", awarenessUser)
+      }
+      const toolbar = document.createElement("div")
+      toolbar.className = "hd-notes-toolbar"
+      this.toolbarEl = toolbar
+
+      const sheetHost = document.createElement("div")
+      sheetHost.className = "hd-sheet-host"
+      this.editorColEl.append(toolbar, sheetHost)
+
+      const sheet = new CharacterSheetController({
+        container: sheetHost,
+        ydoc,
+        provider,
+        readOnly: effectiveReadOnly,
+        createEditor: (blockOpts) =>
+          this.createRichEditor({
+            element: blockOpts.element,
+            ydoc,
+            provider,
+            field: blockOpts.field,
+            placeholder: blockOpts.placeholder,
+            readOnly: effectiveReadOnly,
+            enableCarets: false,
+            awarenessUser,
+            onFocus: blockOpts.onFocus,
+            onUpdate: blockOpts.onUpdate,
+          }),
+        onActiveEditorChange: (ed) => {
+          this.refreshToolbar(ed || undefined)
+        },
+      })
+
+      this.session = {
+        editor: null,
+        board: null,
+        sheet,
+        provider,
+        ydoc,
+        noteId: cfg.noteId,
+        ownerUid: cfg.ownerUid,
+        kind: "sheet",
+      }
+      this.buildToolbar(cfg.readOnly)
+      this.refreshToolbar(sheet.getActiveEditor() || undefined)
       this.updateViewModeUi()
       return
     }
@@ -2513,6 +2616,45 @@ class CollabNotesController {
 
     this.editorColEl.append(toolbar, surface)
 
+    const editor = this.createRichEditor({
+      element: surface,
+      ydoc,
+      provider,
+      field: "default",
+      placeholder: cfg.placeholder,
+      readOnly: effectiveReadOnly,
+      enableCarets: cfg.enableAwareness,
+      awarenessUser,
+    })
+
+    this.session = {
+      editor,
+      board: null,
+      sheet: null,
+      provider,
+      ydoc,
+      noteId: cfg.noteId,
+      ownerUid: cfg.ownerUid,
+      kind: "doc",
+    }
+
+    this.buildToolbar(cfg.readOnly)
+    this.refreshToolbar(editor)
+    this.updateViewModeUi()
+  }
+
+  private createRichEditor(opts: {
+    element: HTMLElement
+    ydoc: Y.Doc
+    provider: FirebaseYjsProvider
+    field: string
+    placeholder: string
+    readOnly: boolean
+    enableCarets: boolean
+    awarenessUser: { name: string; color: string; uid: string }
+    onFocus?: (ed: Editor) => void
+    onUpdate?: (ed: Editor) => void
+  }): Editor {
     const extensions: AnyExtension[] = [
       StarterKit.configure({
         undoRedo: false,
@@ -2533,11 +2675,12 @@ class CollabNotesController {
         allowBase64: true,
       }),
       Placeholder.configure({
-        placeholder: cfg.placeholder,
+        placeholder: opts.placeholder,
       }),
       Collaboration.configure({
-        document: ydoc,
-        provider,
+        document: opts.ydoc,
+        field: opts.field,
+        provider: opts.provider,
         ySyncOptions: {
           onInvalidContent: () => {
             this.setStatus("error", "Обновите страницу (новая версия редактора)")
@@ -2546,11 +2689,11 @@ class CollabNotesController {
       }),
     ]
 
-    if (cfg.enableAwareness) {
+    if (opts.enableCarets) {
       extensions.push(
         CollaborationCaret.configure({
-          provider,
-          user: awarenessUser,
+          provider: opts.provider,
+          user: opts.awarenessUser,
         }),
       )
     }
@@ -2567,7 +2710,9 @@ class CollabNotesController {
     mentionPop.className = "hd-notes-mention-pop"
     const mentionHost = this.appEl || document.body
     mentionHost.appendChild(mentionPop)
-    this.mentionPopEl = mentionPop
+    if (!this.mentionPopEl) {
+      this.mentionPopEl = mentionPop
+    }
 
     const closeMention = () => {
       mentionState.active = false
@@ -2650,7 +2795,7 @@ class CollabNotesController {
       const to = $from.pos
 
       void loadSiteLinkTargets().then((targets) => {
-        if (this.destroyed || this.session.editor !== ed) return
+        if (this.destroyed || ed.isDestroyed || this.session.ydoc !== opts.ydoc) return
         const filtered = (
           query ? targets.filter((t) => t.searchText.includes(query)) : targets
         ).slice(0, 8)
@@ -2676,8 +2821,8 @@ class CollabNotesController {
     }
 
     const editor = new Editor({
-      element: surface,
-      editable: !effectiveReadOnly,
+      element: opts.element,
+      editable: !opts.readOnly,
       extensions,
       editorProps: {
         handleKeyDown: (_view, event) => {
@@ -2733,17 +2878,28 @@ class CollabNotesController {
           return true
         },
       },
+      onFocus: ({ editor: ed }) => {
+        opts.onFocus?.(ed)
+        this.refreshToolbar(ed)
+      },
       onSelectionUpdate: ({ editor: ed }) => {
         this.refreshToolbar(ed)
         updateMention(ed)
+        opts.onUpdate?.(ed)
       },
-      onTransaction: ({ editor: ed }) => this.refreshToolbar(ed),
+      onTransaction: ({ editor: ed }) => {
+        this.refreshToolbar(ed)
+        opts.onUpdate?.(ed)
+      },
       onBlur: () => {
         window.setTimeout(closeMention, 140)
       },
+      onDestroy: () => {
+        mentionPop.remove()
+      },
     })
 
-    surface.addEventListener("click", (e) => {
+    opts.element.addEventListener("click", (e) => {
       const targetEl = e.target as HTMLElement | null
       const anchor = targetEl?.closest("a[href]") as HTMLAnchorElement | null
       if (anchor && !e.altKey) {
@@ -2765,33 +2921,22 @@ class CollabNotesController {
           // Ignore malformed href
         }
       }
-      if (e.target === surface && !this.isEffectiveReadOnly()) {
+      if (e.target === opts.element && !this.isEffectiveReadOnly()) {
         editor.commands.focus("end")
       }
     })
 
-    this.session = {
-      editor,
-      board: null,
-      provider,
-      ydoc,
-      noteId: cfg.noteId,
-      ownerUid: cfg.ownerUid,
-      kind: "doc",
-    }
-
-    this.buildToolbar(editor, cfg.readOnly)
-    this.refreshToolbar(editor)
-    this.updateViewModeUi()
+    return editor
   }
 
-  private async insertImageFiles(editor: Editor, files: File[]): Promise<void> {
+  private async insertImageFiles(editor: Editor | null, files: File[]): Promise<void> {
+    if (!editor || editor.isDestroyed) return
     for (const file of files) {
       if (!file.type.startsWith("image/")) continue
       try {
         this.setStatus("saving")
         const src = await compressImageToDataUrl(file)
-        if (!this.destroyed && this.session.editor === editor) {
+        if (!this.destroyed && !editor.isDestroyed) {
           editor.chain().focus().setImage({ src, alt: file.name }).run()
         }
       } catch (err) {
@@ -2847,7 +2992,7 @@ class CollabNotesController {
     pop.style.maxHeight = `${Math.round(maxH)}px`
   }
 
-  private buildImageMenu(editor: Editor): HTMLElement {
+  private buildImageMenu(): HTMLElement {
     const wrap = document.createElement("div")
     wrap.className = "hd-notes-color-wrap"
 
@@ -2869,7 +3014,7 @@ class CollabNotesController {
       const files = Array.from(fileInput.files || [])
       fileInput.value = ""
       if (files.length > 0) {
-        void this.insertImageFiles(editor, files)
+        void this.insertImageFiles(this.getActiveEditor(), files)
       }
     })
 
@@ -2890,6 +3035,8 @@ class CollabNotesController {
     urlBtn.addEventListener("click", (e) => {
       e.stopPropagation()
       pop.classList.remove("is-open")
+      const editor = this.getActiveEditor()
+      if (!editor) return
       const url = window.prompt("URL изображения:", "https://")
       if (!url) return
       const trimmed = url.trim()
@@ -2910,7 +3057,7 @@ class CollabNotesController {
     return wrap
   }
 
-  private buildCalloutMenu(editor: Editor): HTMLElement {
+  private buildCalloutMenu(): HTMLElement {
     const wrap = document.createElement("div")
     wrap.className = "hd-notes-color-wrap"
 
@@ -2920,15 +3067,16 @@ class CollabNotesController {
     btn.innerHTML = `${CALLOUT_ICON_SVG}<span>Выноска</span>`
     btn.title = "Вставить callout как в Obsidian (или наберите > [!note] + пробел)"
     ;(btn as unknown as { __isActive?: () => boolean }).__isActive = () =>
-      editor.isActive("callout")
+      this.getActiveEditor()?.isActive("callout") ?? false
 
     const pop = document.createElement("div")
     pop.className = "hd-notes-color-pop hd-notes-callout-pop"
 
     const renderOptions = () => {
       pop.innerHTML = ""
-      const inCallout = editor.isActive("callout")
-      const attrs = inCallout
+      const editor = this.getActiveEditor()
+      const inCallout = editor?.isActive("callout") ?? false
+      const attrs = inCallout && editor
         ? (editor.getAttributes("callout") as { type?: string; fold?: string })
         : {}
       const activeType = inCallout ? String(attrs.type || "note") : ""
@@ -2961,8 +3109,9 @@ class CollabNotesController {
           e.stopPropagation()
           selectedFold = ch.value
           updateFoldButtons()
-          if (inCallout) {
-            editor.chain().focus().setCallout({ type: activeType, fold: ch.value }).run()
+          const targetEditor = this.getActiveEditor()
+          if (inCallout && targetEditor) {
+            targetEditor.chain().focus().setCallout({ type: activeType, fold: ch.value }).run()
           }
         })
         foldBar.appendChild(fb)
@@ -2980,7 +3129,7 @@ class CollabNotesController {
         item.addEventListener("click", (e) => {
           e.stopPropagation()
           pop.classList.remove("is-open")
-          editor.chain().focus().setCallout({ type: preset.type, fold: selectedFold }).run()
+          this.getActiveEditor()?.chain().focus().setCallout({ type: preset.type, fold: selectedFold }).run()
         })
         pop.appendChild(item)
       }
@@ -2996,7 +3145,7 @@ class CollabNotesController {
         unwrapBtn.addEventListener("click", (e) => {
           e.stopPropagation()
           pop.classList.remove("is-open")
-          editor.chain().focus().unsetCallout().run()
+          this.getActiveEditor()?.chain().focus().unsetCallout().run()
         })
         pop.append(sep, unwrapBtn)
       }
@@ -3016,7 +3165,7 @@ class CollabNotesController {
     return wrap
   }
 
-  private buildSiteLinkMenu(editor: Editor): HTMLElement {
+  private buildSiteLinkMenu(): HTMLElement {
     const wrap = document.createElement("div")
     wrap.className = "hd-notes-color-wrap"
 
@@ -3064,6 +3213,8 @@ class CollabNotesController {
         row.addEventListener("click", (e) => {
           e.stopPropagation()
           pop.classList.remove("is-open")
+          const editor = this.getActiveEditor()
+          if (!editor) return
           const { empty } = editor.state.selection
           if (empty) {
             editor
@@ -3198,7 +3349,7 @@ class CollabNotesController {
     return { wrap, indicator, pop }
   }
 
-  private buildToolbar(editor: Editor, readOnly: boolean): void {
+  private buildToolbar(readOnly: boolean): void {
     if (!this.toolbarEl) return
     if (this.toolbarDocClickCleanup) {
       this.toolbarDocClickCleanup()
@@ -3222,6 +3373,13 @@ class CollabNotesController {
     this.toolbarDocClickCleanup = () => {
       document.removeEventListener("click", closeAllPops)
       this.toolbarEl?.removeEventListener("scroll", onToolbarScroll)
+    }
+
+    const withEditor = (fn: (ed: Editor) => void) => {
+      const ed = this.getActiveEditor()
+      if (ed && !ed.isDestroyed) {
+        fn(ed)
+      }
     }
 
     const addButtons = (
@@ -3260,20 +3418,20 @@ class CollabNotesController {
       {
         label: "H1",
         title: "Заголовок 1 (# + пробел)",
-        isActive: () => editor.isActive("heading", { level: 1 }),
-        run: () => editor.chain().focus().toggleHeading({ level: 1 }).run(),
+        isActive: () => this.getActiveEditor()?.isActive("heading", { level: 1 }) ?? false,
+        run: () => withEditor((ed) => ed.chain().focus().toggleHeading({ level: 1 }).run()),
       },
       {
         label: "H2",
         title: "Заголовок 2 (## + пробел)",
-        isActive: () => editor.isActive("heading", { level: 2 }),
-        run: () => editor.chain().focus().toggleHeading({ level: 2 }).run(),
+        isActive: () => this.getActiveEditor()?.isActive("heading", { level: 2 }) ?? false,
+        run: () => withEditor((ed) => ed.chain().focus().toggleHeading({ level: 2 }).run()),
       },
       {
         label: "H3",
         title: "Заголовок 3 (### + пробел)",
-        isActive: () => editor.isActive("heading", { level: 3 }),
-        run: () => editor.chain().focus().toggleHeading({ level: 3 }).run(),
+        isActive: () => this.getActiveEditor()?.isActive("heading", { level: 3 }) ?? false,
+        run: () => withEditor((ed) => ed.chain().focus().toggleHeading({ level: 3 }).run()),
       },
     ])
 
@@ -3290,11 +3448,13 @@ class CollabNotesController {
     }
     sizeSelect.addEventListener("change", () => {
       const val = sizeSelect.value
-      if (!val) {
-        editor.chain().focus().unsetFontSize().run()
-      } else {
-        editor.chain().focus().setFontSize(val).run()
-      }
+      withEditor((ed) => {
+        if (!val) {
+          ed.chain().focus().unsetFontSize().run()
+        } else {
+          ed.chain().focus().setFontSize(val).run()
+        }
+      })
     })
     this.fontSizeSelectEl = sizeSelect
     this.toolbarEl.appendChild(sizeSelect)
@@ -3305,20 +3465,20 @@ class CollabNotesController {
       {
         label: "Ж",
         title: "Жирный (Ctrl+B или **текст**)",
-        isActive: () => editor.isActive("bold"),
-        run: () => editor.chain().focus().toggleBold().run(),
+        isActive: () => this.getActiveEditor()?.isActive("bold") ?? false,
+        run: () => withEditor((ed) => ed.chain().focus().toggleBold().run()),
       },
       {
         label: "К",
         title: "Курсив (Ctrl+I или *текст*)",
-        isActive: () => editor.isActive("italic"),
-        run: () => editor.chain().focus().toggleItalic().run(),
+        isActive: () => this.getActiveEditor()?.isActive("italic") ?? false,
+        run: () => withEditor((ed) => ed.chain().focus().toggleItalic().run()),
       },
       {
         label: "S",
         title: "Зачёркнутый (~~текст~~)",
-        isActive: () => editor.isActive("strike"),
-        run: () => editor.chain().focus().toggleStrike().run(),
+        isActive: () => this.getActiveEditor()?.isActive("strike") ?? false,
+        run: () => withEditor((ed) => ed.chain().focus().toggleStrike().run()),
       },
     ])
 
@@ -3328,11 +3488,13 @@ class CollabNotesController {
       presets: TEXT_COLOR_PRESETS,
       allowCustomPicker: true,
       onPick: (val) => {
-        if (!val) {
-          editor.chain().focus().unsetColor().run()
-        } else {
-          editor.chain().focus().setColor(val).run()
-        }
+        withEditor((ed) => {
+          if (!val) {
+            ed.chain().focus().unsetColor().run()
+          } else {
+            ed.chain().focus().setColor(val).run()
+          }
+        })
       },
     })
     this.textColorIndicatorEl = textColor.indicator
@@ -3344,11 +3506,13 @@ class CollabNotesController {
       presets: HIGHLIGHT_COLOR_PRESETS,
       allowCustomPicker: false,
       onPick: (val) => {
-        if (!val) {
-          editor.chain().focus().unsetHighlight().run()
-        } else {
-          editor.chain().focus().setHighlight({ color: val }).run()
-        }
+        withEditor((ed) => {
+          if (!val) {
+            ed.chain().focus().unsetHighlight().run()
+          } else {
+            ed.chain().focus().setHighlight({ color: val }).run()
+          }
+        })
       },
     })
     this.highlightIndicatorEl = highlightColor.indicator
@@ -3360,20 +3524,20 @@ class CollabNotesController {
       {
         label: "• Список",
         title: "Маркированный список (- + пробел)",
-        isActive: () => editor.isActive("bulletList"),
-        run: () => editor.chain().focus().toggleBulletList().run(),
+        isActive: () => this.getActiveEditor()?.isActive("bulletList") ?? false,
+        run: () => withEditor((ed) => ed.chain().focus().toggleBulletList().run()),
       },
       {
         label: "1. Список",
         title: "Нумерованный список (1. + пробел)",
-        isActive: () => editor.isActive("orderedList"),
-        run: () => editor.chain().focus().toggleOrderedList().run(),
+        isActive: () => this.getActiveEditor()?.isActive("orderedList") ?? false,
+        run: () => withEditor((ed) => ed.chain().focus().toggleOrderedList().run()),
       },
       {
         label: "☑ Чеклист",
         title: "Чеклист ([ ] + пробел или - [ ] + пробел)",
-        isActive: () => editor.isActive("taskList"),
-        run: () => editor.chain().focus().toggleTaskList().run(),
+        isActive: () => this.getActiveEditor()?.isActive("taskList") ?? false,
+        run: () => withEditor((ed) => ed.chain().focus().toggleTaskList().run()),
       },
     ])
 
@@ -3383,35 +3547,37 @@ class CollabNotesController {
       {
         label: "«» Цитата",
         title: "Цитата (> + пробел)",
-        isActive: () => editor.isActive("blockquote"),
-        run: () => editor.chain().focus().toggleBlockquote().run(),
+        isActive: () => this.getActiveEditor()?.isActive("blockquote") ?? false,
+        run: () => withEditor((ed) => ed.chain().focus().toggleBlockquote().run()),
       },
     ])
 
-    this.toolbarEl.appendChild(this.buildCalloutMenu(editor))
+    this.toolbarEl.appendChild(this.buildCalloutMenu())
 
     addButtons([
       {
         label: "Ссылка",
         iconSvg: LINK_ICON_SVG,
         title: "Добавить или изменить внешнюю ссылку (URL)",
-        isActive: () => editor.isActive("link"),
+        isActive: () => this.getActiveEditor()?.isActive("link") ?? false,
         run: () => {
-          const prev = editor.getAttributes("link").href as string | undefined
-          const url = window.prompt("URL ссылки (пусто — удалить):", prev || "https://")
-          if (url === null) return
-          const trimmed = url.trim()
-          if (!trimmed) {
-            editor.chain().focus().unsetLink().run()
-            return
-          }
-          editor.chain().focus().extendMarkRange("link").setLink({ href: trimmed }).run()
+          withEditor((ed) => {
+            const prev = ed.getAttributes("link").href as string | undefined
+            const url = window.prompt("URL ссылки (пусто — удалить):", prev || "https://")
+            if (url === null) return
+            const trimmed = url.trim()
+            if (!trimmed) {
+              ed.chain().focus().unsetLink().run()
+              return
+            }
+            ed.chain().focus().extendMarkRange("link").setLink({ href: trimmed }).run()
+          })
         },
       },
     ])
 
-    this.toolbarEl.appendChild(this.buildSiteLinkMenu(editor))
-    this.toolbarEl.appendChild(this.buildImageMenu(editor))
+    this.toolbarEl.appendChild(this.buildSiteLinkMenu())
+    this.toolbarEl.appendChild(this.buildImageMenu())
 
     addSep()
 
@@ -3419,18 +3585,19 @@ class CollabNotesController {
       {
         label: "↶",
         title: "Отменить (Ctrl+Z)",
-        run: () => editor.chain().focus().undo().run(),
+        run: () => withEditor((ed) => ed.chain().focus().undo().run()),
       },
       {
         label: "↷",
         title: "Повторить (Ctrl+Y)",
-        run: () => editor.chain().focus().redo().run(),
+        run: () => withEditor((ed) => ed.chain().focus().redo().run()),
       },
     ])
   }
 
   private refreshToolbar(editor?: Editor): void {
     if (!this.toolbarEl) return
+    const target = editor ?? this.getActiveEditor() ?? undefined
     const buttons = this.toolbarEl.querySelectorAll<HTMLButtonElement>(".hd-notes-tool-btn")
     buttons.forEach((btn) => {
       const check = (btn as unknown as { __isActive?: () => boolean }).__isActive
@@ -3439,8 +3606,8 @@ class CollabNotesController {
       }
     })
 
-    if (!editor) return
-    const textAttrs = editor.getAttributes("textStyle") as {
+    if (!target) return
+    const textAttrs = target.getAttributes("textStyle") as {
       fontSize?: string
       color?: string
     }
@@ -3452,7 +3619,7 @@ class CollabNotesController {
       this.textColorIndicatorEl.style.backgroundColor = textAttrs.color || "currentColor"
     }
     if (this.highlightIndicatorEl) {
-      const hl = editor.getAttributes("highlight") as { color?: string }
+      const hl = target.getAttributes("highlight") as { color?: string }
       this.highlightIndicatorEl.style.backgroundColor = hl.color || "transparent"
     }
   }
@@ -3552,6 +3719,10 @@ class CollabNotesController {
       this.session.board.destroy()
       this.session.board = null
     }
+    if (this.session.sheet) {
+      this.session.sheet.destroy()
+      this.session.sheet = null
+    }
     if (this.session.editor) {
       this.session.editor.destroy()
       this.session.editor = null
@@ -3575,6 +3746,7 @@ class CollabNotesController {
     this.viewModeBtnEl = null
     this.docTitleInputEl = null
     this.docDeleteBtnEl = null
+    this.toolbarEl = null
     if (this.appEl) {
       delete this.appEl.dataset.viewMode
     }

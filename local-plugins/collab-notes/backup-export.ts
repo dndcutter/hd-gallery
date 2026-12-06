@@ -1,6 +1,7 @@
 import * as Y from "yjs"
 import { Database, DataSnapshot, get, increment, ref, set } from "firebase/database"
 import { SHARED_NOTES, emailToRtdbKey, getCurrentTrafficMonthKey } from "./notes-config"
+import { characterSheetToMarkdown } from "./character-sheet"
 
 interface ZipEntryInput {
   path: string
@@ -654,7 +655,7 @@ export async function exportMasterBackupZip(opts: {
 
     for (const [noteId, meta] of items) {
       const title = meta?.title || "Без названия"
-      const kind = meta?.kind === "canvas" ? "canvas" : "doc"
+      const kind = meta?.kind === "sheet" ? "sheet" : meta?.kind === "canvas" ? "canvas" : "doc"
       const { ydoc, downloadedBytes } = reconstructYDoc(docsMap[noteId])
       totalDownloadedBytes += downloadedBytes
 
@@ -663,6 +664,18 @@ export async function exportMasterBackupZip(opts: {
         const res = exportCanvasEntries(ydoc, folder, stem, title, "../..", assets)
         entries.push(...res.files)
         boardsCount += 1
+      } else if (kind === "sheet") {
+        const md = characterSheetToMarkdown(ydoc, title, (fieldKey) =>
+          renderXmlFragmentBlocks(
+            ydoc.getXmlFragment(fieldKey).toArray(),
+            0,
+            stem,
+            "../..",
+            assets,
+          ),
+        )
+        entries.push({ path: `${folder}/${stem}.md`, data: md })
+        notesCount += 1
       } else {
         const md = yDocToMarkdown(ydoc, title, stem, "../..", assets)
         entries.push({ path: `${folder}/${stem}.md`, data: md })
