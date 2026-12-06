@@ -48,6 +48,7 @@ import {
   rtdbKeyToEmail,
 } from "./notes-config"
 import { FirebaseYjsProvider, PeerPresence, SyncStatus } from "./firebase-yjs"
+import { deleteCachedDoc } from "./doc-cache"
 import { ExcalidrawBoardController } from "./excalidraw-board"
 import { CharacterSheetController } from "./character-sheet"
 import { exportMasterBackupZip } from "./backup-export"
@@ -2392,7 +2393,9 @@ class CollabNotesController {
       [`meta/${note.id}`]: null,
       [`docs/${note.id}`]: null,
     })
-    const statKey = docPathToStorageKey(`notes/personal/${ownerUid}/docs/${note.id}`)
+    const docPath = `notes/personal/${ownerUid}/docs/${note.id}`
+    void deleteCachedDoc(docPath)
+    const statKey = docPathToStorageKey(docPath)
     void remove(ref(this.db, `notes/storage/${statKey}`)).catch(() => undefined)
   }
 
