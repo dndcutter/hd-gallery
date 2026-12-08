@@ -85,7 +85,7 @@
     "@quartz-community/tag-list": "^1.0.3",
     "@quartz-community/tag-page": "^1.0.7",
     "@quartz-community/unlisted-pages": "^1.2.0",
-    "@quartz-themes/core": "^3.2.1",
+    "@quartz-themes/core": "^3.3.0",
     "@tiptap/core": "^3.35.1",
     "@tiptap/extension-collaboration": "^3.35.1",
     "@tiptap/extension-collaboration-caret": "^3.35.1",
