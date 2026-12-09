@@ -61,8 +61,8 @@ export function buildZipBlob(entries: ZipEntryInput[]): Blob {
   const now = new Date()
   const { dosTime, dosDate } = toDosTimeDate(now)
 
-  const localChunks: Uint8Array[] = []
-  const centralChunks: Uint8Array[] = []
+  const localChunks: Array<Uint8Array<ArrayBuffer>> = []
+  const centralChunks: Array<Uint8Array<ArrayBuffer>> = []
   let offset = 0
 
   for (const entry of entries) {
@@ -88,7 +88,7 @@ export function buildZipBlob(entries: ZipEntryInput[]): Blob {
     const localBytes = new Uint8Array(localHeader)
     localBytes.set(nameBytes, 30)
 
-    localChunks.push(localBytes, dataBytes)
+    localChunks.push(localBytes, dataBytes as Uint8Array<ArrayBuffer>)
 
     // Central directory header (46 bytes + nameBytes)
     const centralHeader = new ArrayBuffer(46 + nameBytes.length)
@@ -131,11 +131,7 @@ export function buildZipBlob(entries: ZipEntryInput[]): Blob {
   ev.setUint32(16, offset, true)
   ev.setUint16(20, 0, true)
 
-  const parts: BlobPart[] = [
-    ...localChunks.map((c) => new Uint8Array(c)),
-    ...centralChunks.map((c) => new Uint8Array(c)),
-    new Uint8Array(eocd),
-  ]
+  const parts: BlobPart[] = [...localChunks, ...centralChunks, new Uint8Array(eocd)]
   return new Blob(parts, { type: "application/zip" })
 }
 
@@ -157,6 +153,14 @@ function sanitizeSegment(raw: string, fallback = "Без названия"): str
     .replace(/[. ]+$/, "")
     .slice(0, 80)
   return cleaned || fallback
+}
+
+/** Encodes each path segment for Markdown links so spaces and Cyrillic render across viewers. */
+export function encodeMarkdownPath(relPath: string): string {
+  return relPath
+    .split("/")
+    .map((segment) => (segment === "." || segment === ".." ? segment : encodeURIComponent(segment)))
+    .join("/")
 }
 
 function parseDataUrlImage(dataUrl: string): { mimeType: string; bytes: Uint8Array } | null {
@@ -251,7 +255,7 @@ function renderImageMarkdown(
   if (parsed) {
     const relPath = assets.nextAssetPath(basePrefix, parsed.mimeType, parsed.bytes)
     const linkTarget = assetRelativeRoot ? `${assetRelativeRoot}/${relPath}` : relPath
-    return `![${alt}](${linkTarget})`
+    return `![${alt}](${encodeMarkdownPath(linkTarget)})`
   }
   return `![${alt}](${src})`
 }
@@ -301,7 +305,12 @@ function renderXmlElementBlock(
   if (name === "codeBlock") {
     const lang = String(el.getAttribute("language") || "")
     const text = renderBlockChildrenInline(el, basePrefix, assetRelativeRoot, assets)
-    return `\`\`\`${lang}\n${text}\n\`\`\``
+    let maxRun = 0
+    for (const m of text.matchAll(/`+/g)) {
+      if (m[0].length > maxRun) maxRun = m[0].length
+    }
+    const fence = "`".repeat(Math.max(3, maxRun + 1))
+    return `${fence}${lang}\n${text}\n${fence}`
   }
 
   if (name === "horizontalRule") {
@@ -400,7 +409,7 @@ function renderXmlElementBlock(
   return renderXmlFragmentBlocks(el.toArray(), listDepth, basePrefix, assetRelativeRoot, assets)
 }
 
-function renderXmlFragmentBlocks(
+export function renderXmlFragmentBlocks(
   nodes: Array<Y.XmlElement | Y.XmlText | Y.XmlHook>,
   listDepth: number,
   basePrefix: string,
@@ -426,7 +435,7 @@ function renderXmlFragmentBlocks(
   return blocks.join("\n\n").replace(/\n{3,}/g, "\n\n").trim()
 }
 
-function yDocToMarkdown(
+export function yDocToMarkdown(
   ydoc: Y.Doc,
   title: string,
   basePrefix: string,
@@ -506,7 +515,7 @@ function exportCanvasEntries(
         if (parsed) {
           const relPath = assets.nextAssetPath(fileStem, parsed.mimeType, parsed.bytes)
           const linkTarget = assetRelativeRoot ? `${assetRelativeRoot}/${relPath}` : relPath
-          imageLinks.push(`![](${linkTarget})`)
+          imageLinks.push(`![](${encodeMarkdownPath(linkTarget)})`)
         }
       }
     }
@@ -545,18 +554,19 @@ function exportCanvasEntries(
   }
 }
 
-export async function exportMasterBackupZip(opts: {
-  db: Database
-  nicknames: Record<string, string>
-  onProgress?: (label: string) => void
-}): Promise<BackupResult> {
-  const { db, nicknames, onProgress } = opts
+interface BackupCollectorContext {
+  entries: ZipEntryInput[]
+  assets: ExportAssetCollector
+  reserveStem: (folder: string, rawTitle: string) => string
+  onAssetCount?: () => void
+}
+
+function createBackupContext(): BackupCollectorContext & {
+  getAssetCount: () => number
+} {
   const entries: ZipEntryInput[] = []
   const usedPaths = new Set<string>()
   let assetCounter = 0
-  let totalDownloadedBytes = 0
-  let notesCount = 0
-  let boardsCount = 0
 
   const assets: ExportAssetCollector = {
     nextAssetPath(basePrefix, mimeType, bytes) {
@@ -579,6 +589,107 @@ export async function exportMasterBackupZip(opts: {
     return candidate
   }
 
+  return {
+    entries,
+    assets,
+    reserveStem,
+    getAssetCount: () => assetCounter,
+  }
+}
+
+function exportPersonalFolderValue(
+  rawVal: unknown,
+  folder: string,
+  assetRelativeRoot: string,
+  ctx: BackupCollectorContext,
+): { downloadedBytes: number; notesCount: number; boardsCount: number } {
+  if (!rawVal || typeof rawVal !== "object") {
+    return { downloadedBytes: 0, notesCount: 0, boardsCount: 0 }
+  }
+  const val = rawVal as {
+    meta?: Record<string, { title?: string; kind?: string; order?: number; updatedAt?: number }>
+    docs?: Record<string, unknown>
+  }
+  const metaMap = val.meta || {}
+  const docsMap = val.docs || {}
+
+  const items = Object.entries(metaMap).sort((a, b) => {
+    const oa = typeof a[1]?.order === "number" ? a[1].order : Number.MAX_SAFE_INTEGER
+    const ob = typeof b[1]?.order === "number" ? b[1].order : Number.MAX_SAFE_INTEGER
+    return oa - ob
+  })
+
+  let downloadedBytes = 0
+  let notesCount = 0
+  let boardsCount = 0
+
+  for (const [noteId, meta] of items) {
+    const title = meta?.title || "Без названия"
+    const kind = meta?.kind === "sheet" ? "sheet" : meta?.kind === "canvas" ? "canvas" : "doc"
+    const { ydoc, downloadedBytes: docBytes } = reconstructYDoc(docsMap[noteId])
+    downloadedBytes += docBytes
+
+    const stem = ctx.reserveStem(folder, title)
+    if (kind === "canvas") {
+      const res = exportCanvasEntries(ydoc, folder, stem, title, assetRelativeRoot, ctx.assets)
+      ctx.entries.push(...res.files)
+      boardsCount += 1
+    } else if (kind === "sheet") {
+      const md = characterSheetToMarkdown(ydoc, title, (fieldKey) =>
+        renderXmlFragmentBlocks(
+          ydoc.getXmlFragment(fieldKey).toArray(),
+          0,
+          stem,
+          assetRelativeRoot,
+          ctx.assets,
+        ),
+      )
+      ctx.entries.push({ path: `${folder}/${stem}.md`, data: md })
+      notesCount += 1
+    } else {
+      const md = yDocToMarkdown(ydoc, title, stem, assetRelativeRoot, ctx.assets)
+      ctx.entries.push({ path: `${folder}/${stem}.md`, data: md })
+      notesCount += 1
+    }
+    ydoc.destroy()
+  }
+
+  return { downloadedBytes, notesCount, boardsCount }
+}
+
+function formatBackupTimestamp(now: Date): string {
+  const stamp = [
+    now.getFullYear(),
+    String(now.getMonth() + 1).padStart(2, "0"),
+    String(now.getDate()).padStart(2, "0"),
+  ].join("-")
+  const timeStamp = `${String(now.getHours()).padStart(2, "0")}-${String(now.getMinutes()).padStart(2, "0")}`
+  return `${stamp}_${timeStamp}`
+}
+
+function triggerZipDownload(entries: ZipEntryInput[], fileName: string): void {
+  const blob = buildZipBlob(entries)
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement("a")
+  a.href = url
+  a.download = fileName
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  window.setTimeout(() => URL.revokeObjectURL(url), 10_000)
+}
+
+export async function exportMasterBackupZip(opts: {
+  db: Database
+  nicknames: Record<string, string>
+  onProgress?: (label: string) => void
+}): Promise<BackupResult> {
+  const { db, nicknames, onProgress } = opts
+  const ctx = createBackupContext()
+  let totalDownloadedBytes = 0
+  let notesCount = 0
+  let boardsCount = 0
+
   // 1. Общие заметки
   onProgress?.("Бэкап: общие заметки...")
   const sharedSnaps = await Promise.all(
@@ -592,14 +703,14 @@ export async function exportMasterBackupZip(opts: {
     totalDownloadedBytes += downloadedBytes
 
     const folder = "Общие заметки"
-    const stem = reserveStem(folder, def.title)
+    const stem = ctx.reserveStem(folder, def.title)
     if (def.kind === "canvas") {
-      const res = exportCanvasEntries(ydoc, folder, stem, def.title, "..", assets)
-      entries.push(...res.files)
+      const res = exportCanvasEntries(ydoc, folder, stem, def.title, "..", ctx.assets)
+      ctx.entries.push(...res.files)
       boardsCount += 1
     } else {
-      const md = yDocToMarkdown(ydoc, def.title, stem, "..", assets)
-      entries.push({ path: `${folder}/${stem}.md`, data: md })
+      const md = yDocToMarkdown(ydoc, def.title, stem, "..", ctx.assets)
+      ctx.entries.push({ path: `${folder}/${stem}.md`, data: md })
       notesCount += 1
     }
     ydoc.destroy()
@@ -639,50 +750,15 @@ export async function exportMasterBackupZip(opts: {
     const personalSnap = await get(ref(db, `notes/personal/${player.uid}`))
     if (!personalSnap.exists()) continue
 
-    const val = personalSnap.val() as {
-      meta?: Record<string, { title?: string; kind?: string; order?: number; updatedAt?: number }>
-      docs?: Record<string, unknown>
-    }
-    const metaMap = val.meta || {}
-    const docsMap = val.docs || {}
-
-    const folder = `Личные заметки/${player.name}`
-    const items = Object.entries(metaMap).sort((a, b) => {
-      const oa = typeof a[1]?.order === "number" ? a[1].order : Number.MAX_SAFE_INTEGER
-      const ob = typeof b[1]?.order === "number" ? b[1].order : Number.MAX_SAFE_INTEGER
-      return oa - ob
-    })
-
-    for (const [noteId, meta] of items) {
-      const title = meta?.title || "Без названия"
-      const kind = meta?.kind === "sheet" ? "sheet" : meta?.kind === "canvas" ? "canvas" : "doc"
-      const { ydoc, downloadedBytes } = reconstructYDoc(docsMap[noteId])
-      totalDownloadedBytes += downloadedBytes
-
-      const stem = reserveStem(folder, title)
-      if (kind === "canvas") {
-        const res = exportCanvasEntries(ydoc, folder, stem, title, "../..", assets)
-        entries.push(...res.files)
-        boardsCount += 1
-      } else if (kind === "sheet") {
-        const md = characterSheetToMarkdown(ydoc, title, (fieldKey) =>
-          renderXmlFragmentBlocks(
-            ydoc.getXmlFragment(fieldKey).toArray(),
-            0,
-            stem,
-            "../..",
-            assets,
-          ),
-        )
-        entries.push({ path: `${folder}/${stem}.md`, data: md })
-        notesCount += 1
-      } else {
-        const md = yDocToMarkdown(ydoc, title, stem, "../..", assets)
-        entries.push({ path: `${folder}/${stem}.md`, data: md })
-        notesCount += 1
-      }
-      ydoc.destroy()
-    }
+    const res = exportPersonalFolderValue(
+      personalSnap.val(),
+      `Личные заметки/${player.name}`,
+      "../..",
+      ctx,
+    )
+    totalDownloadedBytes += res.downloadedBytes
+    notesCount += res.notesCount
+    boardsCount += res.boardsCount
   }
 
   if (totalDownloadedBytes > 0) {
@@ -691,42 +767,77 @@ export async function exportMasterBackupZip(opts: {
   }
 
   const now = new Date()
-  const stamp = [
-    now.getFullYear(),
-    String(now.getMonth() + 1).padStart(2, "0"),
-    String(now.getDate()).padStart(2, "0"),
-  ].join("-")
-  const timeStamp = `${String(now.getHours()).padStart(2, "0")}-${String(now.getMinutes()).padStart(2, "0")}`
-  const fileName = `hd-notes-backup-${stamp}_${timeStamp}.zip`
+  const assetsCount = ctx.getAssetCount()
+  const fileName = `hd-notes-backup-${formatBackupTimestamp(now)}.zip`
 
-  entries.push({
+  ctx.entries.push({
     path: "README.txt",
     data: [
       `Бэкап заметок кампании от ${now.toLocaleString("ru-RU")}`,
       `Участников с папками: ${playerEntries.length}`,
       `Текстовых заметок (.md): ${notesCount}`,
       `Досок Excalidraw (.excalidraw + .md): ${boardsCount}`,
-      `Изображений в assets/: ${assetCounter}`,
+      `Изображений в assets/: ${assetsCount}`,
       "",
       "Архив можно сразу открыть как папку или скопировать заметки в Obsidian.",
     ].join("\n"),
   })
 
-  const blob = buildZipBlob(entries)
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement("a")
-  a.href = url
-  a.download = fileName
-  document.body.appendChild(a)
-  a.click()
-  a.remove()
-  window.setTimeout(() => URL.revokeObjectURL(url), 10_000)
+  triggerZipDownload(ctx.entries, fileName)
 
   return {
     fileName,
     notesCount,
     boardsCount,
-    assetsCount: assetCounter,
+    assetsCount,
     playersCount: playerEntries.length,
+  }
+}
+
+export async function exportPersonalBackupZip(opts: {
+  db: Database
+  uid: string
+  playerName: string
+  onProgress?: (label: string) => void
+}): Promise<BackupResult> {
+  const { db, uid, playerName, onProgress } = opts
+  const ctx = createBackupContext()
+  onProgress?.("Экспорт личной папки...")
+
+  const personalSnap = await get(ref(db, `notes/personal/${uid}`))
+  const folder = `Личные заметки/${sanitizeSegment(playerName, uid)}`
+  const res = personalSnap.exists()
+    ? exportPersonalFolderValue(personalSnap.val(), folder, "../..", ctx)
+    : { downloadedBytes: 0, notesCount: 0, boardsCount: 0 }
+
+  if (res.downloadedBytes > 0) {
+    const trafficRef = ref(db, `notes/traffic/${getCurrentTrafficMonthKey()}/downloadBytes`)
+    void set(trafficRef, increment(res.downloadedBytes)).catch(() => undefined)
+  }
+
+  const now = new Date()
+  const assetsCount = ctx.getAssetCount()
+  const fileName = `hd-personal-backup-${formatBackupTimestamp(now)}.zip`
+
+  ctx.entries.push({
+    path: "README.txt",
+    data: [
+      `Экспорт личной папки (${playerName}) от ${now.toLocaleString("ru-RU")}`,
+      `Текстовых заметок (.md): ${res.notesCount}`,
+      `Досок Excalidraw (.excalidraw + .md): ${res.boardsCount}`,
+      `Изображений в assets/: ${assetsCount}`,
+      "",
+      "Архив можно сразу открыть как папку или скопировать заметки в Obsidian.",
+    ].join("\n"),
+  })
+
+  triggerZipDownload(ctx.entries, fileName)
+
+  return {
+    fileName,
+    notesCount: res.notesCount,
+    boardsCount: res.boardsCount,
+    assetsCount,
+    playersCount: 1,
   }
 }

@@ -258,9 +258,8 @@ export class CharacterSheetController {
         this.onActiveEditorChange?.(focusedEditor)
       },
       onUpdate: (updatedEditor) => {
-        if (this.activeEditor === updatedEditor || updatedEditor.isFocused) {
+        if (updatedEditor.isFocused) {
           this.activeEditor = updatedEditor
-          this.onActiveEditorChange?.(updatedEditor)
         }
       },
     })

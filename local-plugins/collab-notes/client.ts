@@ -51,7 +51,7 @@ import { FirebaseYjsProvider, PeerPresence, SyncStatus } from "./firebase-yjs"
 import { deleteCachedDoc } from "./doc-cache"
 import { ExcalidrawBoardController } from "./excalidraw-board"
 import { CharacterSheetController } from "./character-sheet"
-import { exportMasterBackupZip } from "./backup-export"
+import { exportMasterBackupZip, exportPersonalBackupZip } from "./backup-export"
 import { CALLOUT_PRESETS, CalloutFold, ObsidianCallout } from "./callout-extension"
 
 type NotesMode = "shared" | "personal"
@@ -202,6 +202,31 @@ function getBaseUrl(): string {
     return String(staticUrl).replace(/static\/?$/, "")
   }
   return "/"
+}
+
+function getBasePath(): string {
+  try {
+    return new URL(getBaseUrl(), window.location.href).pathname.replace(/\/?$/, "/")
+  } catch {
+    return "/"
+  }
+}
+
+function isSafeUrl(raw: string, allowDataImage = false): boolean {
+  const trimmed = raw.trim()
+  if (!trimmed) return false
+  if (allowDataImage && /^data:image\/[a-z0-9.+-]+;base64,/i.test(trimmed)) {
+    return true
+  }
+  if (/^[a-z][a-z0-9+.-]*:/i.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed)
+      return parsed.protocol === "http:" || parsed.protocol === "https:" || parsed.protocol === "mailto:"
+    } catch {
+      return false
+    }
+  }
+  return !/^\s*(javascript|vbscript|data):/i.test(trimmed)
 }
 
 function isPermissionDeniedError(err: unknown): boolean {
@@ -586,17 +611,26 @@ class CollabNotesController {
   private toolbarEl: HTMLElement | null = null
   private viewModeBtnEl: HTMLButtonElement | null = null
   private docTitleInputEl: HTMLInputElement | null = null
+  private lastSavedTitle = ""
   private docDeleteBtnEl: HTMLButtonElement | null = null
   private fontSizeSelectEl: HTMLSelectElement | null = null
   private textColorIndicatorEl: HTMLElement | null = null
   private highlightIndicatorEl: HTMLElement | null = null
   private toolbarDocClickCleanup: (() => void) | null = null
+  private toolbarRafId: number | null = null
+  private pendingToolbarEditor: Editor | undefined = undefined
   private dragCleanup: (() => void) | null = null
   private resizeCleanup: (() => void) | null = null
+  private hashChangeCleanup: (() => void) | null = null
   private destroyed = false
 
   constructor(root: HTMLElement) {
     this.root = root
+    this.mode = this.resolveModeFromLocation()
+    this.init()
+  }
+
+  private resolveModeFromLocation(): NotesMode {
     const hash = window.location.hash
     const search = window.location.search
     if (
@@ -604,17 +638,15 @@ class CollabNotesController {
       /(?:^|[?&])mode=shared(?:&|$)/i.test(search) ||
       /(?:^|[#&])note=[^&]+/i.test(hash)
     ) {
-      this.mode = "shared"
-    } else if (
+      return "shared"
+    }
+    if (
       /(?:^|[#&])mode=personal(?:&|$)/i.test(hash) ||
       /(?:^|[?&])mode=personal(?:&|$)/i.test(search)
     ) {
-      this.mode = "personal"
-    } else {
-      this.mode = root.dataset.mode === "shared" ? "shared" : "personal"
+      return "personal"
     }
-
-    this.init()
+    return this.root.dataset.mode === "shared" ? "shared" : "personal"
   }
 
   private init(): void {
@@ -624,6 +656,25 @@ class CollabNotesController {
     }
     window.addEventListener("resize", onResize)
     this.resizeCleanup = () => window.removeEventListener("resize", onResize)
+
+    const onHashChange = () => {
+      if (this.destroyed || !this.currentUser) return
+      const nextMode = this.resolveModeFromLocation()
+      if (nextMode !== this.mode) {
+        this.switchMode(nextMode, false)
+        return
+      }
+      if (this.mode === "shared") {
+        const requested = this.readHashNoteId()
+        const target = SHARED_NOTES.find((n) => n.id === requested) || SHARED_NOTES[0]
+        if (target && target.id !== this.activeNoteId) {
+          this.renderSharedList(target.id)
+          this.openSharedNote(target)
+        }
+      }
+    }
+    window.addEventListener("hashchange", onHashChange)
+    this.hashChangeCleanup = () => window.removeEventListener("hashchange", onHashChange)
 
     if (!isFirebaseConfigured()) {
       this.renderSetupNotice()
@@ -671,7 +722,8 @@ class CollabNotesController {
         this.renderLoading("Проверяем доступ...")
 
         try {
-          await get(ref(db, "notes/shared/session-journal/updatedAt"))
+          const probeId = SHARED_NOTES[0]?.id || "session-journal"
+          await get(ref(db, `notes/shared/${probeId}/updatedAt`))
         } catch (err) {
           if (this.destroyed || seq !== this.authSeq) return
           const rejectedEmail = user.email || ""
@@ -691,7 +743,7 @@ class CollabNotesController {
 
         let isMaster = false
         try {
-          await get(ref(db, "notes/players"))
+          await get(ref(db, "notes/players/__master_check__"))
           isMaster = true
         } catch {
           isMaster = false
@@ -946,7 +998,7 @@ class CollabNotesController {
     window.dispatchEvent(new Event("resize"))
   }
 
-  private switchMode(nextMode: NotesMode): void {
+  private switchMode(nextMode: NotesMode, updateHistory = true): void {
     if (this.mode === nextMode) return
     this.mode = nextMode
     this.activeNoteId = null
@@ -954,11 +1006,13 @@ class CollabNotesController {
     this.teardownPlayersSub()
     this.teardownPersonalMeta()
     this.teardownSession()
-    const nextUrl =
-      nextMode === "shared"
-        ? "#mode=shared"
-        : window.location.pathname + window.location.search
-    window.history.replaceState(null, "", nextUrl)
+    if (updateHistory) {
+      const nextUrl =
+        nextMode === "shared"
+          ? "#mode=shared"
+          : window.location.pathname + window.location.search
+      window.history.replaceState(null, "", nextUrl)
+    }
     this.renderForAuthState()
   }
 
@@ -1382,27 +1436,72 @@ class CollabNotesController {
   private updatePersonalSidebarActions(): void {
     if (!this.sidebarHeadActionsEl) return
     this.sidebarHeadActionsEl.innerHTML = ""
-    if (this.mode !== "personal" || !this.canEditTargetFolder()) return
+    if (this.mode !== "personal" || !this.currentUser) return
 
-    const newDocBtn = document.createElement("button")
-    newDocBtn.type = "button"
-    newDocBtn.className = "hd-notes-btn hd-notes-btn--primary hd-notes-btn--sm"
-    newDocBtn.textContent = "+ Заметка"
-    newDocBtn.title = "Создать текстовую заметку"
-    newDocBtn.addEventListener("click", () => {
-      void this.createPersonalItem("doc")
+    const targetUid = this.viewingUid || this.currentUser.uid
+    const canEdit = this.canEditTargetFolder(targetUid)
+
+    if (canEdit) {
+      const newDocBtn = document.createElement("button")
+      newDocBtn.type = "button"
+      newDocBtn.className = "hd-notes-btn hd-notes-btn--primary hd-notes-btn--sm"
+      newDocBtn.textContent = "+ Заметка"
+      newDocBtn.title = "Создать текстовую заметку"
+      newDocBtn.addEventListener("click", () => {
+        void this.createPersonalItem("doc")
+      })
+
+      const newCanvasBtn = document.createElement("button")
+      newCanvasBtn.type = "button"
+      newCanvasBtn.className = "hd-notes-btn hd-notes-btn--sm"
+      newCanvasBtn.textContent = "+ Excalidraw"
+      newCanvasBtn.title = "Создать доску Excalidraw"
+      newCanvasBtn.addEventListener("click", () => {
+        void this.createPersonalItem("canvas")
+      })
+
+      this.sidebarHeadActionsEl.append(newDocBtn, newCanvasBtn)
+    }
+
+    const exportBtn = document.createElement("button")
+    exportBtn.type = "button"
+    exportBtn.className = "hd-notes-storage-btn hd-notes-backup-btn"
+    exportBtn.innerHTML = `${BACKUP_ICON_SVG}<span>ZIP</span>`
+    exportBtn.title = "Скачать ZIP-архив заметок этой папки в Markdown (.md) и Excalidraw"
+    exportBtn.addEventListener("click", async () => {
+      if (!this.db || !this.currentUser) return
+      const uid = this.viewingUid || this.currentUser.uid
+      const player = this.players.find((p) => p.uid === uid)
+      const playerName =
+        uid === this.currentUser.uid
+          ? getDisplayName(this.currentUser, this.nicknames, this.isMaster)
+          : player?.displayName || uid
+      exportBtn.disabled = true
+      const labelSpan = exportBtn.querySelector("span")
+      if (labelSpan) labelSpan.textContent = "..."
+      try {
+        const res = await exportPersonalBackupZip({
+          db: this.db,
+          uid,
+          playerName,
+        })
+        if (labelSpan) labelSpan.textContent = "Готово"
+        exportBtn.title = `Скачано: ${res.notesCount} заметок, ${res.boardsCount} досок, ${res.assetsCount} изобр.`
+        window.setTimeout(() => {
+          if (labelSpan) labelSpan.textContent = "ZIP"
+          exportBtn.title = "Скачать ZIP-архив заметок этой папки в Markdown (.md) и Excalidraw"
+        }, 2500)
+      } catch (err) {
+        this.setStatus("error", formatFirebaseError(err))
+        if (labelSpan) labelSpan.textContent = "Ошибка"
+        window.setTimeout(() => {
+          if (labelSpan) labelSpan.textContent = "ZIP"
+        }, 2500)
+      } finally {
+        exportBtn.disabled = false
+      }
     })
-
-    const newCanvasBtn = document.createElement("button")
-    newCanvasBtn.type = "button"
-    newCanvasBtn.className = "hd-notes-btn hd-notes-btn--sm"
-    newCanvasBtn.textContent = "+ Excalidraw"
-    newCanvasBtn.title = "Создать доску Excalidraw"
-    newCanvasBtn.addEventListener("click", () => {
-      void this.createPersonalItem("canvas")
-    })
-
-    this.sidebarHeadActionsEl.append(newDocBtn, newCanvasBtn)
+    this.sidebarHeadActionsEl.appendChild(exportBtn)
   }
 
   private subscribePlayersDirectory(): void {
@@ -2016,6 +2115,20 @@ class CollabNotesController {
             (this.session.noteId !== activeMeta.id || this.session.ownerUid !== targetUid)
           ) {
             this.openPersonalNote(activeMeta, targetUid)
+          } else if (
+            activeMeta &&
+            this.session.noteId === activeMeta.id &&
+            this.session.ownerUid === targetUid
+          ) {
+            if (
+              this.docTitleInputEl &&
+              document.activeElement !== this.docTitleInputEl &&
+              this.docTitleInputEl.value !== activeMeta.title
+            ) {
+              this.docTitleInputEl.value = activeMeta.title
+              this.lastSavedTitle = activeMeta.title
+            }
+            this.updateMobileNavSummary(activeMeta.title)
           }
         } else {
           this.isSupersededState = false
@@ -2337,9 +2450,15 @@ class CollabNotesController {
       createdAt: now,
       updatedAt: now,
     }
+    const prevActive = this.activeNoteId
     this.activeNoteId = id
-    this.setMobileSidebarOpen(false)
-    await set(newRef, meta)
+    try {
+      await set(newRef, meta)
+      this.setMobileSidebarOpen(false)
+    } catch (err) {
+      this.activeNoteId = prevActive
+      this.setStatus("error", formatFirebaseError(err))
+    }
   }
 
   private async reorderPersonalNotes(
@@ -2365,7 +2484,11 @@ class CollabNotesController {
     nextList.forEach((item, idx) => {
       patch[`${item.id}/order`] = idx
     })
-    await update(ref(this.db, `notes/personal/${ownerUid}/meta`), patch)
+    try {
+      await update(ref(this.db, `notes/personal/${ownerUid}/meta`), patch)
+    } catch (err) {
+      this.setStatus("error", formatFirebaseError(err))
+    }
   }
 
   private async renamePersonalNote(
@@ -2375,10 +2498,14 @@ class CollabNotesController {
   ): Promise<void> {
     if (!this.db || !this.canEditTargetFolder(ownerUid)) return
     const cleaned = newTitle.trim() || "Без названия"
-    await update(ref(this.db, `notes/personal/${ownerUid}/meta/${noteId}`), {
-      title: cleaned,
-      updatedAt: Date.now(),
-    })
+    try {
+      await update(ref(this.db, `notes/personal/${ownerUid}/meta/${noteId}`), {
+        title: cleaned,
+        updatedAt: Date.now(),
+      })
+    } catch (err) {
+      this.setStatus("error", formatFirebaseError(err))
+    }
   }
 
   private async deletePersonalNote(ownerUid: string, note: PersonalNoteMeta): Promise<void> {
@@ -2386,13 +2513,19 @@ class CollabNotesController {
     const ok = window.confirm(`Удалить «${note.title}»? Это действие нельзя отменить.`)
     if (!ok) return
 
+    try {
+      await update(ref(this.db, `notes/personal/${ownerUid}`), {
+        [`meta/${note.id}`]: null,
+        [`docs/${note.id}`]: null,
+      })
+    } catch (err) {
+      this.setStatus("error", formatFirebaseError(err))
+      return
+    }
+
     if (this.session.noteId === note.id) {
       this.teardownSession()
     }
-    await update(ref(this.db, `notes/personal/${ownerUid}`), {
-      [`meta/${note.id}`]: null,
-      [`docs/${note.id}`]: null,
-    })
     const docPath = `notes/personal/${ownerUid}/docs/${note.id}`
     void deleteCachedDoc(docPath)
     const statKey = docPathToStorageKey(docPath)
@@ -2485,12 +2618,12 @@ class CollabNotesController {
       titleInput.value = cfg.title
       titleInput.maxLength = 80
       titleInput.ariaLabel = "Название"
-      let lastSavedTitle = cfg.title
+      this.lastSavedTitle = cfg.title
       const commitRename = () => {
         const next = titleInput.value.trim() || "Без названия"
         titleInput.value = next
-        if (next !== lastSavedTitle) {
-          lastSavedTitle = next
+        if (next !== this.lastSavedTitle) {
+          this.lastSavedTitle = next
           void cfg.onRename?.(next)
         }
       }
@@ -2505,6 +2638,7 @@ class CollabNotesController {
       docHeader.appendChild(titleInput)
     } else {
       this.docTitleInputEl = null
+      this.lastSavedTitle = cfg.title
       const heading = document.createElement("h3")
       heading.className = "hd-notes-doc-title"
       heading.textContent = cfg.title
@@ -2934,15 +3068,15 @@ class CollabNotesController {
       },
       onFocus: ({ editor: ed }) => {
         opts.onFocus?.(ed)
-        this.refreshToolbar(ed)
+        this.scheduleRefreshToolbar(ed)
       },
       onSelectionUpdate: ({ editor: ed }) => {
-        this.refreshToolbar(ed)
+        this.scheduleRefreshToolbar(ed)
         updateMention(ed)
         opts.onUpdate?.(ed)
       },
       onTransaction: ({ editor: ed }) => {
-        this.refreshToolbar(ed)
+        this.scheduleRefreshToolbar(ed)
         opts.onUpdate?.(ed)
       },
       onBlur: () => {
@@ -2959,8 +3093,8 @@ class CollabNotesController {
       if (anchor && !e.altKey) {
         try {
           const url = new URL(anchor.href, window.location.href)
-          const base = getBaseUrl()
-          if (url.origin === window.location.origin && url.pathname.startsWith(base)) {
+          const basePath = getBasePath()
+          if (url.origin === window.location.origin && url.pathname.startsWith(basePath)) {
             e.preventDefault()
             this.setFullscreen(false)
             const spaNav = (window as unknown as { spaNavigate?: (u: URL) => void }).spaNavigate
@@ -3094,9 +3228,12 @@ class CollabNotesController {
       const url = window.prompt("URL изображения:", "https://")
       if (!url) return
       const trimmed = url.trim()
-      if (trimmed) {
-        editor.chain().focus().setImage({ src: trimmed }).run()
+      if (!trimmed) return
+      if (!isSafeUrl(trimmed, true)) {
+        window.alert("Недопустимый протокол ссылки. Используйте http:// или https://.")
+        return
       }
+      editor.chain().focus().setImage({ src: trimmed }).run()
     })
 
     pop.append(uploadBtn, urlBtn, fileInput)
@@ -3624,6 +3761,10 @@ class CollabNotesController {
               ed.chain().focus().unsetLink().run()
               return
             }
+            if (!isSafeUrl(trimmed, false)) {
+              window.alert("Недопустимый протокол ссылки. Используйте http://, https:// или mailto:.")
+              return
+            }
             ed.chain().focus().extendMarkRange("link").setLink({ href: trimmed }).run()
           })
         },
@@ -3647,6 +3788,18 @@ class CollabNotesController {
         run: () => withEditor((ed) => ed.chain().focus().redo().run()),
       },
     ])
+  }
+
+  private scheduleRefreshToolbar(editor?: Editor): void {
+    this.pendingToolbarEditor = editor
+    if (this.toolbarRafId !== null) return
+    this.toolbarRafId = window.requestAnimationFrame(() => {
+      this.toolbarRafId = null
+      if (this.destroyed) return
+      const ed = this.pendingToolbarEditor
+      this.pendingToolbarEditor = undefined
+      this.refreshToolbar(ed)
+    })
   }
 
   private refreshToolbar(editor?: Editor): void {
@@ -3759,6 +3912,11 @@ class CollabNotesController {
   }
 
   private teardownSession(): void {
+    if (this.toolbarRafId !== null) {
+      window.cancelAnimationFrame(this.toolbarRafId)
+      this.toolbarRafId = null
+    }
+    this.pendingToolbarEditor = undefined
     if (this.mentionPopEl) {
       this.mentionPopEl.remove()
       this.mentionPopEl = null
@@ -3814,6 +3972,10 @@ class CollabNotesController {
     if (this.resizeCleanup) {
       this.resizeCleanup()
       this.resizeCleanup = null
+    }
+    if (this.hashChangeCleanup) {
+      this.hashChangeCleanup()
+      this.hashChangeCleanup = null
     }
     if (this.authUnsub) {
       this.authUnsub()
