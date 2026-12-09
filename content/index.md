@@ -1,10 +1,9 @@
 ---
 tags:
   - dnd
-  - icewind_dale
 создал заметку: 2024-12-23 23:34
 изменено: 2026-06-30T19:37:33+08:00
-title: House Divided Homepage
+title: Дом Разделённый
 ---
 
 <div style="text-align: center; padding: 2rem 0; width: 100%;">
