@@ -1513,6 +1513,7 @@ const divinationCSS = `
   max-width: calc(100vw - 24px);
   max-height: calc(100vh - 20px);
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 0.7rem 0.85rem;
   border-radius: 10px;
   background: var(--light);

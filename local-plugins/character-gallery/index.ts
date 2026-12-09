@@ -5,6 +5,7 @@ import type { PluggableList } from "unified"
 import { QuartzEmitterPlugin, QuartzTransformerPlugin } from "../../quartz/plugins/types"
 import { write } from "../../quartz/plugins/emitters/helpers"
 import { FilePath, FullSlug, joinSegments, simplifySlug } from "../../quartz/util/path"
+import { POPOVER_SCROLL_COOLDOWN_MS } from "../shared/popover-policy"
 
 export interface MentionRef {
   title: string
@@ -892,6 +893,46 @@ const characterGalleryCSS = `
   max-width: calc(100vw - 24px);
   padding: 0.65rem 0.75rem;
   text-align: left;
+  overscroll-behavior: contain;
+}
+
+.char-mentions-popover.is-pinned {
+  border-color: var(--manor-gold);
+  box-shadow: 0 18px 44px rgba(18, 8, 4, 0.45);
+}
+
+.char-mentions-close {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--darkgray);
+  opacity: 0.7;
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.char-mentions-popover.is-pinned .char-mentions-close {
+  display: inline-flex;
+}
+
+.char-mentions-close:hover {
+  opacity: 1;
+  color: var(--manor-red);
+  background: rgba(160, 47, 57, 0.14);
+}
+
+.char-mentions-popover.is-pinned .char-mentions-title {
+  padding-right: 22px;
 }
 
 .char-mentions-title {
@@ -913,6 +954,7 @@ const characterGalleryCSS = `
   gap: 0.25rem;
   max-height: 220px;
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .char-mentions-list li {
@@ -1085,6 +1127,37 @@ function normalizePageSlug(raw) {
     .toLowerCase();
 }
 
+function getTargetElement(target) {
+  if (!target) return null;
+  if (target.nodeType === 1) return target;
+  return target.parentElement || null;
+}
+
+function isHoverSuppressedByScroll() {
+  const last = window.__hdLastPageScrollAt || 0;
+  return last > 0 && Date.now() - last < ${POPOVER_SCROLL_COOLDOWN_MS};
+}
+
+function shouldClosePinnedOnScroll(anchorRect, startTop, startLeft) {
+  const vh = window.innerHeight;
+  const vw = window.innerWidth;
+  const maxDrift = Math.min(180, Math.max(110, vh * 0.22));
+  if (Math.hypot(anchorRect.top - startTop, anchorRect.left - startLeft) > maxDrift) return true;
+  if (anchorRect.bottom < 64 || anchorRect.top > vh - 48) return true;
+  if (anchorRect.right < 24 || anchorRect.left > vw - 24) return true;
+  if (anchorRect.height > 0) {
+    const visibleTop = Math.max(0, anchorRect.top);
+    const visibleBottom = Math.min(vh, anchorRect.bottom);
+    if (Math.max(0, visibleBottom - visibleTop) / anchorRect.height < 0.35) return true;
+  }
+  return false;
+}
+
+function closeOtherPopovers(source) {
+  document.querySelectorAll(".popover.active-popover").forEach(p => p.classList.remove("active-popover"));
+  document.dispatchEvent(new CustomEvent("hd:close-popovers", { detail: { source } }));
+}
+
 function getSharedMentionsPop() {
   let pop = document.querySelector(".char-mentions-popover");
   if (!pop) {
@@ -1093,21 +1166,33 @@ function getSharedMentionsPop() {
     document.body.appendChild(pop);
   }
   if (!window.__hdCharMentionsState) {
-    window.__hdCharMentionsState = {
+    const state = {
       hideTimer: null,
+      repositionRaf: null,
       activeCard: null,
+      isPinned: false,
+      startTop: 0,
+      startLeft: 0,
       closePop: () => {
-        clearTimeout(window.__hdCharMentionsState.hideTimer);
-        pop.classList.remove("is-open");
-        window.__hdCharMentionsState.activeCard = null;
+        clearTimeout(state.hideTimer);
+        state.hideTimer = null;
+        if (state.repositionRaf !== null) {
+          cancelAnimationFrame(state.repositionRaf);
+          state.repositionRaf = null;
+        }
+        pop.classList.remove("is-open", "is-pinned");
+        state.activeCard = null;
+        state.isPinned = false;
       },
       scheduleClose: () => {
-        clearTimeout(window.__hdCharMentionsState.hideTimer);
-        window.__hdCharMentionsState.hideTimer = setTimeout(() => {
-          window.__hdCharMentionsState.closePop();
-        }, 180);
+        if (state.isPinned) return;
+        clearTimeout(state.hideTimer);
+        state.hideTimer = setTimeout(() => {
+          state.closePop();
+        }, 160);
       },
     };
+    window.__hdCharMentionsState = state;
   }
   if (pop.dataset.hdPopBound !== "true") {
     pop.dataset.hdPopBound = "true";
@@ -1125,19 +1210,23 @@ function getSharedCardPop() {
     document.body.appendChild(cardPop);
   }
   if (!window.__hdCharCardState) {
-    window.__hdCharCardState = {
+    const state = {
       hideTimer: null,
+      activeAnchor: null,
       closePop: () => {
-        clearTimeout(window.__hdCharCardState.hideTimer);
+        clearTimeout(state.hideTimer);
+        state.hideTimer = null;
         cardPop.classList.remove("is-open");
+        state.activeAnchor = null;
       },
       scheduleClose: () => {
-        clearTimeout(window.__hdCharCardState.hideTimer);
-        window.__hdCharCardState.hideTimer = setTimeout(() => {
-          window.__hdCharCardState.closePop();
+        clearTimeout(state.hideTimer);
+        state.hideTimer = setTimeout(() => {
+          state.closePop();
         }, 120);
       },
     };
+    window.__hdCharCardState = state;
   }
   if (cardPop.dataset.hdPopBound !== "true") {
     cardPop.dataset.hdPopBound = "true";
@@ -1156,6 +1245,9 @@ async function initCharacterMentionsAndRefs() {
 
   const base = getBaseUrl();
   const characters = data.characters;
+  const hasHover =
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(hover: hover) and (pointer: fine)").matches;
 
   // 1. Gallery pages: hover/tap a character card to see a floating list of mentioning documents
   const galleryArticles = document.querySelectorAll("article.npc-gallery, article.pc-gallery");
@@ -1170,11 +1262,30 @@ async function initCharacterMentionsAndRefs() {
     const pageSlug = normalizePageSlug(document.body && document.body.dataset ? document.body.dataset.slug : "");
     const { pop, state } = getSharedMentionsPop();
 
-    function openPopFor(card, char) {
+    function openPopFor(card, char, pinned) {
       clearTimeout(state.hideTimer);
+      state.hideTimer = null;
+      if (state.repositionRaf !== null) {
+        cancelAnimationFrame(state.repositionRaf);
+        state.repositionRaf = null;
+      }
+      closeOtherPopovers("mentions");
+
       if (state.activeCard !== card) {
         state.activeCard = card;
         pop.innerHTML = "";
+
+        const closeBtn = document.createElement("button");
+        closeBtn.type = "button";
+        closeBtn.className = "char-mentions-close";
+        closeBtn.title = "Закрыть";
+        closeBtn.setAttribute("aria-label", "Закрыть");
+        closeBtn.textContent = "×";
+        closeBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          state.closePop();
+        });
+        pop.appendChild(closeBtn);
 
         const titleEl = document.createElement("div");
         titleEl.className = "char-mentions-title";
@@ -1199,8 +1310,13 @@ async function initCharacterMentionsAndRefs() {
         pop.appendChild(ul);
       }
 
+      state.isPinned = Boolean(pinned);
+      pop.classList.toggle("is-pinned", state.isPinned);
+      const rect = card.getBoundingClientRect();
+      state.startTop = rect.top;
+      state.startLeft = rect.left;
       pop.classList.add("is-open");
-      positionFloatingNear(pop, card.getBoundingClientRect(), "beside");
+      positionFloatingNear(pop, rect, "beside");
     }
 
     galleryArticles.forEach(article => {
@@ -1212,14 +1328,28 @@ async function initCharacterMentionsAndRefs() {
 
         if (card.dataset.mentionsBound === "true") return;
         card.dataset.mentionsBound = "true";
-        card.addEventListener("mouseenter", () => openPopFor(card, char));
-        card.addEventListener("mouseleave", () => state.scheduleClose());
+        if (hasHover) {
+          card.addEventListener("mouseenter", () => {
+            if (state.isPinned || isHoverSuppressedByScroll()) return;
+            openPopFor(card, char, false);
+          });
+          card.addEventListener("mouseleave", () => state.scheduleClose());
+        }
         card.addEventListener("click", (e) => {
           if (e.target && e.target.closest && e.target.closest(".lightbox-wrapper, .carousel-controls, button, a")) return;
           if (state.activeCard === card && pop.classList.contains("is-open")) {
-            state.closePop();
+            if (!state.isPinned) {
+              state.isPinned = true;
+              pop.classList.add("is-pinned");
+              const rect = card.getBoundingClientRect();
+              state.startTop = rect.top;
+              state.startLeft = rect.left;
+              positionFloatingNear(pop, rect, "beside");
+            } else {
+              state.closePop();
+            }
           } else {
-            openPopFor(card, char);
+            openPopFor(card, char, true);
           }
         });
       });
@@ -1230,11 +1360,58 @@ async function initCharacterMentionsAndRefs() {
       if (pop.contains(e.target) || (state.activeCard && state.activeCard.contains(e.target))) return;
       state.closePop();
     };
+    const onDocKeydown = (e) => {
+      if (e.key === "Escape") state.closePop();
+    };
+    const onScroll = (e) => {
+      const targetEl = getTargetElement(e.target);
+      if (targetEl && pop.contains(targetEl)) return;
+      if (!pop.classList.contains("is-open")) return;
+      if (!state.isPinned) {
+        state.closePop();
+        return;
+      }
+      if (state.repositionRaf === null) {
+        state.repositionRaf = requestAnimationFrame(() => {
+          state.repositionRaf = null;
+          if (!state.activeCard || !state.activeCard.isConnected || !pop.classList.contains("is-open")) {
+            state.closePop();
+            return;
+          }
+          const rect = state.activeCard.getBoundingClientRect();
+          if (shouldClosePinnedOnScroll(rect, state.startTop, state.startLeft)) {
+            state.closePop();
+            return;
+          }
+          positionFloatingNear(pop, rect, "beside");
+        });
+      }
+    };
+    const onResize = () => {
+      if (pop.classList.contains("is-open")) state.closePop();
+    };
+    const onVisibility = () => {
+      if (document.hidden && pop.classList.contains("is-open")) state.closePop();
+    };
+    const onCloseOther = (e) => {
+      if (e && e.detail && e.detail.source !== "mentions") state.closePop();
+    };
+
     document.addEventListener("click", onDocClick);
+    document.addEventListener("keydown", onDocKeydown);
+    document.addEventListener("scroll", onScroll, { passive: true, capture: true });
+    window.addEventListener("resize", onResize);
+    document.addEventListener("visibilitychange", onVisibility);
+    document.addEventListener("hd:close-popovers", onCloseOther);
 
     if (window.addCleanup) {
       window.addCleanup(() => {
         document.removeEventListener("click", onDocClick);
+        document.removeEventListener("keydown", onDocKeydown);
+        document.removeEventListener("scroll", onScroll, true);
+        window.removeEventListener("resize", onResize);
+        document.removeEventListener("visibilitychange", onVisibility);
+        document.removeEventListener("hd:close-popovers", onCloseOther);
         state.closePop();
       });
     }
@@ -1409,9 +1586,12 @@ async function initCharacterMentionsAndRefs() {
 
   const { cardPop, state: cardState } = getSharedCardPop();
 
-  function showCardFor(refEl, char) {
+  function showCardFor(refEl, char, viaFocus) {
+    if (!viaFocus && isHoverSuppressedByScroll()) return;
     clearTimeout(cardState.hideTimer);
-    document.querySelectorAll(".popover.active-popover").forEach(p => p.classList.remove("active-popover"));
+    cardState.hideTimer = null;
+    closeOtherPopovers("char-card");
+    cardState.activeAnchor = refEl;
     cardPop.innerHTML = "";
     cardPop.classList.toggle("is-dead", Boolean(char.isDead));
 
@@ -1452,8 +1632,8 @@ async function initCharacterMentionsAndRefs() {
 
   charTargets.forEach(({ linkEl, char }) => {
     linkEl.dataset.charBound = "true";
-    linkEl.addEventListener("mouseenter", () => showCardFor(linkEl, char));
-    linkEl.addEventListener("focus", () => showCardFor(linkEl, char));
+    linkEl.addEventListener("mouseenter", () => showCardFor(linkEl, char, false));
+    linkEl.addEventListener("focus", () => showCardFor(linkEl, char, true));
     linkEl.addEventListener("mouseleave", () => cardState.scheduleClose());
     linkEl.addEventListener("blur", () => cardState.scheduleClose());
     linkEl.addEventListener("click", (e) => {
@@ -1464,8 +1644,45 @@ async function initCharacterMentionsAndRefs() {
     });
   });
 
+  const onCardScroll = (e) => {
+    if (!cardPop.classList.contains("is-open")) return;
+    const targetEl = getTargetElement(e.target);
+    if (targetEl && cardPop.contains(targetEl)) return;
+    cardState.closePop();
+  };
+  const onCardClick = (e) => {
+    if (!cardPop.classList.contains("is-open")) return;
+    if (cardPop.contains(e.target) || (cardState.activeAnchor && cardState.activeAnchor.contains(e.target))) return;
+    cardState.closePop();
+  };
+  const onCardKeydown = (e) => {
+    if (e.key === "Escape") cardState.closePop();
+  };
+  const onCardResize = () => {
+    if (cardPop.classList.contains("is-open")) cardState.closePop();
+  };
+  const onCardVisibility = () => {
+    if (document.hidden && cardPop.classList.contains("is-open")) cardState.closePop();
+  };
+  const onCardCloseOther = (e) => {
+    if (e && e.detail && e.detail.source !== "char-card") cardState.closePop();
+  };
+
+  document.addEventListener("scroll", onCardScroll, { passive: true, capture: true });
+  document.addEventListener("click", onCardClick);
+  document.addEventListener("keydown", onCardKeydown);
+  window.addEventListener("resize", onCardResize);
+  document.addEventListener("visibilitychange", onCardVisibility);
+  document.addEventListener("hd:close-popovers", onCardCloseOther);
+
   if (window.addCleanup) {
     window.addCleanup(() => {
+      document.removeEventListener("scroll", onCardScroll, true);
+      document.removeEventListener("click", onCardClick);
+      document.removeEventListener("keydown", onCardKeydown);
+      window.removeEventListener("resize", onCardResize);
+      document.removeEventListener("visibilitychange", onCardVisibility);
+      document.removeEventListener("hd:close-popovers", onCardCloseOther);
       cardState.closePop();
     });
   }
@@ -1478,6 +1695,22 @@ function runAllCharacterGallery() {
 
 if (typeof window !== "undefined" && !window.__hdCharGalleryBound) {
   window.__hdCharGalleryBound = true;
+  document.addEventListener(
+    "scroll",
+    (e) => {
+      const targetEl = getTargetElement(e.target);
+      if (
+        targetEl &&
+        typeof targetEl.closest === "function" &&
+        targetEl.closest(".char-mentions-popover, .char-floating-card, .divination-popover, .popover")
+      ) {
+        return;
+      }
+      window.__hdLastPageScrollAt = Date.now();
+      document.querySelectorAll(".popover.active-popover").forEach((p) => p.classList.remove("active-popover"));
+    },
+    { passive: true, capture: true },
+  );
   document.addEventListener("DOMContentLoaded", runAllCharacterGallery);
   document.addEventListener("nav", runAllCharacterGallery);
 }

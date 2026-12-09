@@ -1,3 +1,8 @@
+import {
+  isHoverSuppressedByScroll,
+  shouldClosePinnedPopoverOnScroll,
+} from "../shared/popover-policy"
+
 interface EmblemEntry {
   id: string
   name: string
@@ -21,8 +26,11 @@ interface CardEntryData {
 
 interface PopoverState {
   hideTimer: number | null
+  repositionRaf: number | null
+  hoveredCardEl: HTMLElement | null
   pinnedCardEl: HTMLElement | null
   pinnedStartRectTop: number
+  pinnedStartRectLeft: number
   closePop: () => void
   scheduleClosePop: () => void
 }
@@ -37,10 +45,18 @@ interface DivinationWindow extends Window {
   __hdDivinationRunSeq?: number
   __hdDivinationPopState?: PopoverState
   __hdDivinationInit?: () => Promise<void>
+  __hdLastPageScrollAt?: number
 }
 
 function getWin(): DivinationWindow {
   return window as unknown as DivinationWindow
+}
+
+function closeOtherPopovers(): void {
+  document
+    .querySelectorAll(".popover.active-popover")
+    .forEach((p) => p.classList.remove("active-popover"))
+  document.dispatchEvent(new CustomEvent("hd:close-popovers", { detail: { source: "divination" } }))
 }
 
 function loadDivinationIndex(): Promise<DivinationIndex | null> {
@@ -80,13 +96,21 @@ function getSharedPopover(): { pop: HTMLElement; state: PopoverState } {
   if (!w.__hdDivinationPopState) {
     const state: PopoverState = {
       hideTimer: null,
+      repositionRaf: null,
+      hoveredCardEl: null,
       pinnedCardEl: null,
       pinnedStartRectTop: 0,
+      pinnedStartRectLeft: 0,
       closePop: () => {
         if (state.hideTimer !== null) {
           window.clearTimeout(state.hideTimer)
           state.hideTimer = null
         }
+        if (state.repositionRaf !== null) {
+          window.cancelAnimationFrame(state.repositionRaf)
+          state.repositionRaf = null
+        }
+        state.hoveredCardEl = null
         pop!.classList.remove("is-open", "is-pinned")
         if (state.pinnedCardEl) {
           state.pinnedCardEl.classList.remove("is-pinned")
@@ -237,10 +261,13 @@ export async function initDivinationPage(): Promise<void> {
 
   const openHoverPop = (cardEl: HTMLElement, entry: CardEntryData) => {
     if (!hasHover || state.pinnedCardEl) return
+    if (isHoverSuppressedByScroll(w.__hdLastPageScrollAt || 0, Date.now())) return
     if (state.hideTimer !== null) {
       window.clearTimeout(state.hideTimer)
       state.hideTimer = null
     }
+    closeOtherPopovers()
+    state.hoveredCardEl = cardEl
     renderPopContent(pop, state, entry)
     pop.classList.remove("is-pinned")
     pop.classList.add("is-open")
@@ -260,13 +287,17 @@ export async function initDivinationPage(): Promise<void> {
       state.pinnedCardEl.classList.remove("is-pinned")
       state.pinnedCardEl.setAttribute("aria-pressed", "false")
     }
+    closeOtherPopovers()
+    state.hoveredCardEl = null
     state.pinnedCardEl = cardEl
-    state.pinnedStartRectTop = cardEl.getBoundingClientRect().top
+    const rect = cardEl.getBoundingClientRect()
+    state.pinnedStartRectTop = rect.top
+    state.pinnedStartRectLeft = rect.left
     cardEl.classList.add("is-pinned")
     cardEl.setAttribute("aria-pressed", "true")
     renderPopContent(pop, state, entry)
     pop.classList.add("is-open", "is-pinned")
-    positionPopover(pop, cardEl.getBoundingClientRect())
+    positionPopover(pop, rect)
   }
 
   articles.forEach((article) => {
@@ -337,20 +368,69 @@ export async function initDivinationPage(): Promise<void> {
   }
   document.addEventListener("keydown", onDocKeydown)
 
-  const onRepositionPop = () => {
-    if (!state.pinnedCardEl || !pop.classList.contains("is-open")) return
-    const rect = state.pinnedCardEl.getBoundingClientRect()
-    const vh = window.innerHeight
-    const scrolledDist = Math.abs(rect.top - state.pinnedStartRectTop)
-    const maxDrift = Math.max(180, vh * 0.32)
-    if (rect.bottom < 90 || rect.top > vh - 40 || scrolledDist > maxDrift) {
+  const onScroll = (e: Event) => {
+    const rawTarget = e.target
+    const targetNode = rawTarget instanceof Node ? rawTarget : null
+    const targetEl = rawTarget instanceof Element ? rawTarget : null
+    if (targetNode && pop.contains(targetNode)) return
+    if (!targetEl || !targetEl.closest(".char-mentions-popover, .char-floating-card, .popover")) {
+      w.__hdLastPageScrollAt = Date.now()
+    }
+    if (!pop.classList.contains("is-open")) return
+
+    // Hover popover dismisses immediately on page scroll
+    if (!state.pinnedCardEl) {
       state.closePop()
       return
     }
-    positionPopover(pop, rect)
+
+    if (state.repositionRaf === null) {
+      state.repositionRaf = window.requestAnimationFrame(() => {
+        state.repositionRaf = null
+        if (
+          !state.pinnedCardEl ||
+          !state.pinnedCardEl.isConnected ||
+          !pop.classList.contains("is-open")
+        ) {
+          state.closePop()
+          return
+        }
+        const rect = state.pinnedCardEl.getBoundingClientRect()
+        if (
+          shouldClosePinnedPopoverOnScroll({
+            anchorRect: rect,
+            startTop: state.pinnedStartRectTop,
+            startLeft: state.pinnedStartRectLeft,
+            viewportWidth: window.innerWidth,
+            viewportHeight: window.innerHeight,
+          })
+        ) {
+          state.closePop()
+          return
+        }
+        positionPopover(pop, rect)
+      })
+    }
   }
-  document.addEventListener("scroll", onRepositionPop, { passive: true, capture: true })
-  window.addEventListener("resize", onRepositionPop)
+  document.addEventListener("scroll", onScroll, { passive: true, capture: true })
+
+  const onResize = () => {
+    if (pop.classList.contains("is-open")) state.closePop()
+  }
+  window.addEventListener("resize", onResize)
+
+  const onVisibilityChange = () => {
+    if (document.hidden && pop.classList.contains("is-open")) state.closePop()
+  }
+  document.addEventListener("visibilitychange", onVisibilityChange)
+
+  const onCloseOther = (e: Event) => {
+    const detail = (e as CustomEvent<{ source?: string }>).detail
+    if (detail?.source !== "divination") {
+      state.closePop()
+    }
+  }
+  document.addEventListener("hd:close-popovers", onCloseOther)
 
   const onDocCopy = (e: ClipboardEvent) => {
     if (!e.clipboardData || typeof window.getSelection !== "function") return
@@ -376,8 +456,10 @@ export async function initDivinationPage(): Promise<void> {
     w.addCleanup(() => {
       document.removeEventListener("click", onDocClick)
       document.removeEventListener("keydown", onDocKeydown)
-      document.removeEventListener("scroll", onRepositionPop, true)
-      window.removeEventListener("resize", onRepositionPop)
+      document.removeEventListener("scroll", onScroll, true)
+      window.removeEventListener("resize", onResize)
+      document.removeEventListener("visibilitychange", onVisibilityChange)
+      document.removeEventListener("hd:close-popovers", onCloseOther)
       document.removeEventListener("copy", onDocCopy)
       state.closePop()
     })
