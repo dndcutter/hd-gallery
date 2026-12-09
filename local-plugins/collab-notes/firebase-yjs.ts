@@ -9,6 +9,7 @@ import {
   Database,
   DatabaseReference,
   DataSnapshot,
+  Query,
   child,
   increment,
   onChildAdded,
@@ -16,15 +17,19 @@ import {
   onChildRemoved,
   onDisconnect,
   onValue,
+  orderByKey,
   push,
+  query,
   ref,
   remove,
   runTransaction,
   serverTimestamp,
   set,
+  startAfter,
   update,
 } from "firebase/database"
 import {
+  CachedDocRecord,
   deleteCachedDoc,
   loadCachedDoc,
   saveCachedDirtyUpdate,
@@ -54,14 +59,61 @@ export interface FirebaseYjsProviderOptions {
   onError?: (err: unknown) => void
 }
 
-const FLUSH_DELAY_MS = 180
+export interface CacheSyncPlan {
+  applyCachedImmediately: boolean
+  canUseCachedBase: boolean
+  fetchSnapshot: boolean
+  updatesStartAfterKey: string | null
+}
+
+const FLUSH_DELAY_MS = 350
 const COMPACT_THRESHOLD = 100
-const LARGE_UPDATE_COMPACT_BYTES = 32 * 1024
+export const LARGE_UPDATE_COMPACT_BYTES = 512 * 1024
+export const LARGE_COMPACT_MIN_KEYS = 15
 const STORAGE_REPORT_INTERVAL_MS = 15_000
 const TRAFFIC_FLUSH_INTERVAL_MS = 30_000
 const TRAFFIC_MIN_BATCH_BYTES = 2048
-const AWARENESS_WRITE_THROTTLE_MS = 220
+const AWARENESS_WRITE_THROTTLE_MS = 450
 const DIRTY_CACHE_SAVE_DEBOUNCE_MS = 120
+const CACHE_PERSIST_DEBOUNCE_MS = 400
+
+/**
+ * Determines whether local cache can satisfy the base snapshot and/or incremental updates tail via startAfter().
+ */
+export function decideCacheSyncPlan(
+  cached: Pick<
+    CachedDocRecord,
+    "snapshotBytes" | "snapshotUpdatedAt" | "snapshotRev" | "lastUpdateKey"
+  > | null,
+  serverUpdatedAt: number | null,
+  serverRev: string | null,
+): CacheSyncPlan {
+  const hasCachedState = Boolean(cached?.snapshotBytes && cached.snapshotBytes.byteLength > 0)
+  const serverHasSnapshotMeta = serverUpdatedAt !== null || serverRev !== null
+  const snapshotMetaMatches =
+    hasCachedState &&
+    cached!.snapshotUpdatedAt === serverUpdatedAt &&
+    cached!.snapshotRev === serverRev
+  const canUseCachedBase =
+    snapshotMetaMatches && (cached!.lastUpdateKey !== null || serverHasSnapshotMeta)
+
+  return {
+    applyCachedImmediately: hasCachedState,
+    canUseCachedBase,
+    fetchSnapshot: !canUseCachedBase && serverHasSnapshotMeta,
+    updatesStartAfterKey: canUseCachedBase ? cached!.lastUpdateKey : null,
+  }
+}
+
+/**
+ * Triggers compaction only after enough updates or accumulated payload build up, avoiding per-paste snapshot churn.
+ */
+export function shouldTriggerCompaction(updateCount: number, accumulatedBytes: number): boolean {
+  return (
+    updateCount >= COMPACT_THRESHOLD ||
+    (updateCount >= LARGE_COMPACT_MIN_KEYS && accumulatedBytes >= LARGE_UPDATE_COMPACT_BYTES)
+  )
+}
 
 function createSnapshotRev(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
@@ -151,13 +203,17 @@ export class FirebaseYjsProvider {
   private inFlightFlushes = new Set<Uint8Array>()
   private flushTimer: number | null = null
   private dirtyPersistTimer: number | null = null
+  private cachePersistTimer: number | null = null
+  private cacheDirty = false
   private retryTimer: number | null = null
   private retryAttempt = 0
   private isConnected = true
   private compacting = false
   private knownUpdateKeys = new Set<string>()
+  private lastUpdateKey: string | null = null
   private initialUpdatesBuffer: string[] = []
   private initialUpdatesBytes = 0
+  private accumulatedUpdateBytes = 0
   private destroyed = false
   private synced = false
   private currentSnapshotUpdatedAt: number | null = null
@@ -166,11 +222,13 @@ export class FirebaseYjsProvider {
   private refreshingSnapshot = false
   private lastEmittedStatus: SyncStatus | null = null
   private lastEmittedDetail: string | undefined
-  private lastAwarenessB64 = ""
+  private latestLocalAwarenessB64 = ""
+  private lastFlushedAwarenessB64 = ""
   private pendingAwarenessB64: string | null = null
   private awarenessThrottleTimer: number | null = null
   private hasWrittenInitialAwareness = false
   private lastAwarenessWriteAt = 0
+  private remotePresenceKeys = new Set<string>()
   private lastReportedBytes = -1
   private lastStorageReportAt = 0
   private storageDirty = false
@@ -206,7 +264,7 @@ export class FirebaseYjsProvider {
     this.opts.onStatusChange?.(status, detail)
   }
 
-  private onceValue(targetRef: DatabaseReference): Promise<DataSnapshot> {
+  private onceValue(targetRef: DatabaseReference | Query): Promise<DataSnapshot> {
     return new Promise((resolve, reject) => {
       let settled = false
       let unsub: (() => void) | null = null
@@ -250,6 +308,51 @@ export class FirebaseYjsProvider {
     } catch (err) {
       this.opts.onError?.(err)
     }
+  }
+
+  private advanceLastUpdateKey(key: string | null | undefined): void {
+    if (!key) return
+    if (!this.lastUpdateKey || key > this.lastUpdateKey) {
+      this.lastUpdateKey = key
+      this.cacheDirty = true
+    }
+  }
+
+  private persistCachedStateNow(forceIfHasState = false): void {
+    if (this.cachePersistTimer !== null) {
+      window.clearTimeout(this.cachePersistTimer)
+      this.cachePersistTimer = null
+    }
+    if (!this.synced) return
+    if (!forceIfHasState && !this.cacheDirty) return
+    if (this.pendingUpdates.length > 0 || this.inFlightFlushes.size > 0) return
+
+    const bytes = Y.encodeStateAsUpdate(this.ydoc)
+    if (
+      bytes.byteLength <= 2 &&
+      this.lastUpdateKey === null &&
+      this.currentSnapshotUpdatedAt === null
+    ) {
+      this.cacheDirty = false
+      return
+    }
+    this.cacheDirty = false
+    void saveCachedDocSnapshot(
+      this.opts.docPath,
+      bytes,
+      this.currentSnapshotUpdatedAt,
+      this.currentSnapshotRev,
+      this.lastUpdateKey,
+    )
+  }
+
+  private scheduleCachePersist(): void {
+    if (this.destroyed || !this.synced || !this.cacheDirty) return
+    if (this.cachePersistTimer !== null) return
+    this.cachePersistTimer = window.setTimeout(() => {
+      this.cachePersistTimer = null
+      this.persistCachedStateNow()
+    }, CACHE_PERSIST_DEBOUNCE_MS)
   }
 
   private computeDirtyBlob(): Uint8Array | null {
@@ -301,6 +404,8 @@ export class FirebaseYjsProvider {
       const revVal = typeof revResult.val() === "string" ? (revResult.val() as string) : null
       if (revVal && revVal === this.currentSnapshotRev) {
         this.currentSnapshotUpdatedAt = expectedUpdatedAt
+        this.cacheDirty = true
+        this.scheduleCachePersist()
         return
       }
       const snapResult = await this.onceValue(this.snapshotRef)
@@ -312,9 +417,13 @@ export class FirebaseYjsProvider {
         if (bytes.byteLength > 0) {
           Y.applyUpdate(this.ydoc, bytes, "remote")
         }
+        this.knownUpdateKeys.clear()
+        this.lastUpdateKey = null
+        this.accumulatedUpdateBytes = 0
         this.currentSnapshotUpdatedAt = expectedUpdatedAt
         this.currentSnapshotRev = revVal
-        void saveCachedDocSnapshot(this.opts.docPath, bytes, expectedUpdatedAt, revVal)
+        this.cacheDirty = false
+        void saveCachedDocSnapshot(this.opts.docPath, bytes, expectedUpdatedAt, revVal, null)
       }
     } catch {
       // Non-fatal: active updates listener keeps state consistent
@@ -324,42 +433,49 @@ export class FirebaseYjsProvider {
   }
 
   private async initSync(): Promise<void> {
-    this.emitStatus("connecting")
     try {
-      this.bindRemoteStreams()
+      // Phase 1: Instant cache-first display from RAM LRU / IndexedDB before hitting network
+      const cached = await loadCachedDoc(this.opts.docPath)
+      if (this.destroyed) return
 
-      const [cached, updatedAtSnap, revSnap] = await Promise.all([
-        loadCachedDoc(this.opts.docPath),
-        this.onceValue(this.updatedAtRef),
+      const hasCachedState = Boolean(cached?.snapshotBytes && cached.snapshotBytes.byteLength > 0)
+      if (hasCachedState && cached?.snapshotBytes) {
+        Y.applyUpdate(this.ydoc, cached.snapshotBytes, "remote")
+        this.currentSnapshotUpdatedAt = cached.snapshotUpdatedAt
+        this.currentSnapshotRev = cached.snapshotRev
+        this.lastUpdateKey = cached.lastUpdateKey
+        this.emitStatus("synced")
+      } else {
+        this.emitStatus("connecting")
+      }
+
+      // Phase 2: Lightweight scalar metadata check (~30 bytes)
+      const [serverUpdatedAt, revSnap] = await Promise.all([
+        this.bindUpdatedAtStream(),
         this.onceValue(this.snapshotRevRef),
-        this.onceValue(this.updatesRef),
       ])
       if (this.destroyed) return
 
-      const serverUpdatedAt =
-        typeof updatedAtSnap.val() === "number" ? (updatedAtSnap.val() as number) : null
       const serverRev = typeof revSnap.val() === "string" ? (revSnap.val() as string) : null
+      const plan = decideCacheSyncPlan(cached, serverUpdatedAt, serverRev)
 
-      const cacheHit = Boolean(
-        cached?.snapshotBytes &&
-        cached.snapshotBytes.byteLength > 0 &&
-        cached.snapshotUpdatedAt !== null &&
-        serverUpdatedAt === cached.snapshotUpdatedAt &&
-        cached.snapshotRev === serverRev,
-      )
+      // Phase 3: Fetch ONLY missing snapshot and/or updates tail strictly after lastUpdateKey
+      const updatesTarget: DatabaseReference | Query = plan.updatesStartAfterKey
+        ? query(this.updatesRef, orderByKey(), startAfter(plan.updatesStartAfterKey))
+        : this.updatesRef
+
+      const [_, snapResult] = await Promise.all([
+        this.bindUpdatesStream(updatesTarget),
+        plan.fetchSnapshot ? this.onceValue(this.snapshotRef) : Promise.resolve(null),
+      ])
+      if (this.destroyed) return
 
       let initDownloaded = this.initialUpdatesBytes
       let snapshotBytesToApply: Uint8Array | null = null
-      let serverHasSnapshot = false
+      let serverHasSnapshot =
+        plan.canUseCachedBase && (serverUpdatedAt !== null || serverRev !== null)
 
-      if (cacheHit && cached?.snapshotBytes) {
-        snapshotBytesToApply = cached.snapshotBytes
-        serverHasSnapshot = true
-        this.currentSnapshotUpdatedAt = serverUpdatedAt
-        this.currentSnapshotRev = serverRev
-      } else {
-        const snapResult = await this.onceValue(this.snapshotRef)
-        if (this.destroyed) return
+      if (plan.fetchSnapshot && snapResult) {
         const snapVal = snapResult.val()
         if (typeof snapVal === "string" && snapVal.length > 0) {
           initDownloaded += snapVal.length
@@ -369,20 +485,27 @@ export class FirebaseYjsProvider {
             serverHasSnapshot = true
             this.currentSnapshotUpdatedAt = serverUpdatedAt
             this.currentSnapshotRev = serverRev
-            void saveCachedDocSnapshot(this.opts.docPath, bytes, serverUpdatedAt, serverRev)
+            this.cacheDirty = true
           }
         }
+      } else if (plan.canUseCachedBase) {
+        this.currentSnapshotUpdatedAt = serverUpdatedAt
+        this.currentSnapshotRev = serverRev
       }
 
       const updatesExistOnServer = this.initialUpdatesBuffer.length > 0
+      const queriedFullUpdates = plan.updatesStartAfterKey === null
       const serverClearedDoc =
         !serverHasSnapshot &&
         serverUpdatedAt === null &&
+        serverRev === null &&
         !updatesExistOnServer &&
         cached !== null &&
-        (cached.snapshotUpdatedAt !== null || Boolean(cached.snapshotBytes))
+        (cached.snapshotUpdatedAt !== null || (queriedFullUpdates && cached.snapshotBytes !== null))
 
       if (serverClearedDoc) {
+        this.lastUpdateKey = null
+        this.cacheDirty = false
         void deleteCachedDoc(this.opts.docPath)
       }
 
@@ -390,14 +513,25 @@ export class FirebaseYjsProvider {
         Y.applyUpdate(this.ydoc, snapshotBytesToApply, "remote")
       }
 
-      while (this.initialUpdatesBuffer.length > 0) {
-        const b64 = this.initialUpdatesBuffer.shift()
-        if (b64) {
-          this.applyRemoteBase64(b64)
+      if (updatesExistOnServer) {
+        this.cacheDirty = true
+        while (this.initialUpdatesBuffer.length > 0) {
+          const b64 = this.initialUpdatesBuffer.shift()
+          if (b64) {
+            this.applyRemoteBase64(b64)
+          }
         }
       }
 
-      // Restore any unsaved local tail from a sudden tab close / offline edit
+      this.synced = true
+      if (
+        !serverClearedDoc &&
+        (this.cacheDirty || (!hasCachedState && (serverHasSnapshot || updatesExistOnServer)))
+      ) {
+        this.persistCachedStateNow(true)
+      }
+
+      // Reconcile any unsent offline tail against pure server state before emitting completion
       let restoredUnsentCount = 0
       if (!serverClearedDoc && cached?.dirtyUpdate && cached.dirtyUpdate.byteLength > 0) {
         const serverSv = Y.encodeStateVector(this.ydoc)
@@ -420,17 +554,14 @@ export class FirebaseYjsProvider {
         this.recordDownloadBytes(initDownloaded)
       }
 
-      this.synced = true
-      this.emitStatus(restoredUnsentCount > 0 ? "saving" : "synced")
+      this.emitStatus(
+        restoredUnsentCount > 0 || this.pendingUpdates.length > 0 ? "saving" : "synced",
+      )
       this.opts.onSynced?.()
-      this.reportStorageSize(true, true)
       this.flushTrafficStats(false)
 
-      if (
-        this.knownUpdateKeys.size >= COMPACT_THRESHOLD ||
-        this.initialUpdatesBytes >= LARGE_UPDATE_COMPACT_BYTES
-      ) {
-        void this.compactUpdates(this.initialUpdatesBytes >= LARGE_UPDATE_COMPACT_BYTES)
+      if (shouldTriggerCompaction(this.knownUpdateKeys.size, this.accumulatedUpdateBytes)) {
+        void this.compactUpdates(this.accumulatedUpdateBytes >= LARGE_UPDATE_COMPACT_BYTES)
       }
     } catch (err) {
       this.emitStatus("error", "Ошибка синхронизации")
@@ -438,35 +569,51 @@ export class FirebaseYjsProvider {
     }
   }
 
-  private bindRemoteStreams(): void {
-    let sawInitialUpdatedAt = false
-    const unsubUpdatedAt = onValue(
-      this.updatedAtRef,
-      (snap: DataSnapshot) => {
-        if (this.destroyed) return
-        if (!sawInitialUpdatedAt) {
-          sawInitialUpdatedAt = true
-          return
-        }
-        const nextUpdatedAt = typeof snap.val() === "number" ? (snap.val() as number) : null
-        if (nextUpdatedAt === null) return
-        if (
-          nextUpdatedAt === this.localCompactedAt ||
-          nextUpdatedAt === this.currentSnapshotUpdatedAt
-        ) {
-          return
-        }
-        void this.refreshSnapshotFromServer(nextUpdatedAt)
-      },
-      (err) => {
-        this.emitStatus("error", "Нет доступа к заметке")
-        this.opts.onError?.(err)
-      },
-    )
-    this.unsubscribers.push(unsubUpdatedAt)
+  private bindUpdatedAtStream(): Promise<number | null> {
+    return new Promise((resolve, reject) => {
+      let settled = false
+      const unsubUpdatedAt = onValue(
+        this.updatedAtRef,
+        (snap: DataSnapshot) => {
+          if (this.destroyed) {
+            if (!settled) {
+              settled = true
+              resolve(null)
+            }
+            return
+          }
+          const nextUpdatedAt = typeof snap.val() === "number" ? (snap.val() as number) : null
+          if (!settled) {
+            settled = true
+            resolve(nextUpdatedAt)
+            return
+          }
+          if (!this.synced || nextUpdatedAt === null) return
+          if (
+            nextUpdatedAt === this.localCompactedAt ||
+            nextUpdatedAt === this.currentSnapshotUpdatedAt
+          ) {
+            return
+          }
+          void this.refreshSnapshotFromServer(nextUpdatedAt)
+        },
+        (err) => {
+          if (!settled) {
+            settled = true
+            reject(err)
+            return
+          }
+          this.emitStatus("error", "Нет доступа к заметке")
+          this.opts.onError?.(err)
+        },
+      )
+      this.unsubscribers.push(unsubUpdatedAt)
+    })
+  }
 
+  private bindUpdatesStream(updatesTarget: DatabaseReference | Query): Promise<void> {
     const unsubUpdates = onChildAdded(
-      this.updatesRef,
+      updatesTarget,
       (snap: DataSnapshot) => {
         if (this.destroyed) return
         const key = snap.key
@@ -474,19 +621,20 @@ export class FirebaseYjsProvider {
         if (key) {
           if (this.knownUpdateKeys.has(key)) return
           this.knownUpdateKeys.add(key)
+          this.advanceLastUpdateKey(key)
         }
         if (typeof val === "string" && val.length > 0) {
+          this.accumulatedUpdateBytes += val.length
           if (!this.synced) {
             this.initialUpdatesBytes += val.length
             this.initialUpdatesBuffer.push(val)
           } else {
+            this.cacheDirty = true
             this.recordDownloadBytes(val.length)
             this.applyRemoteBase64(val)
-            if (
-              this.knownUpdateKeys.size >= COMPACT_THRESHOLD ||
-              val.length >= LARGE_UPDATE_COMPACT_BYTES
-            ) {
-              void this.compactUpdates(val.length >= LARGE_UPDATE_COMPACT_BYTES)
+            this.scheduleCachePersist()
+            if (shouldTriggerCompaction(this.knownUpdateKeys.size, this.accumulatedUpdateBytes)) {
+              void this.compactUpdates(this.accumulatedUpdateBytes >= LARGE_UPDATE_COMPACT_BYTES)
             }
           }
         }
@@ -498,10 +646,12 @@ export class FirebaseYjsProvider {
     )
     this.unsubscribers.push(unsubUpdates)
 
-    const unsubUpdatesRemoved = onChildRemoved(this.updatesRef, (snap: DataSnapshot) => {
+    const unsubUpdatesRemoved = onChildRemoved(updatesTarget, (snap: DataSnapshot) => {
       if (snap.key) this.knownUpdateKeys.delete(snap.key)
     })
     this.unsubscribers.push(unsubUpdatesRemoved)
+
+    return this.onceValue(updatesTarget).then(() => undefined)
   }
 
   private bindLocalAndPresenceListeners(): void {
@@ -541,6 +691,7 @@ export class FirebaseYjsProvider {
     this.unsubscribers.push(unsubConnected)
 
     const onPageHide = () => {
+      this.persistCachedStateNow()
       this.persistDirtyNow()
       void this.flushPendingUpdates()
       this.flushTrafficStats(true)
@@ -585,6 +736,23 @@ export class FirebaseYjsProvider {
       this.opts.onSuperseded?.()
     }
 
+    const writeAwarenessPayload = (b64: string) => {
+      if (this.destroyed || this.superseded) return
+      this.lastAwarenessWriteAt = Date.now()
+      this.lastFlushedAwarenessB64 = b64
+      void update(this.localPresenceRef, {
+        data: b64,
+        uid: this.opts.uid,
+        ts: Date.now(),
+      })
+        .then(() => {
+          if (this.destroyed) {
+            void remove(this.localPresenceRef).catch(() => undefined)
+          }
+        })
+        .catch(() => undefined)
+    }
+
     const applyPresenceSnap = (snap: DataSnapshot) => {
       if (this.destroyed || this.superseded || !snap.key) return
       const val = snap.val() as { data?: string; uid?: string; startedAt?: number } | null
@@ -624,6 +792,9 @@ export class FirebaseYjsProvider {
         return
       }
 
+      const wasSolo = this.remotePresenceKeys.size === 0
+      this.remotePresenceKeys.add(snap.key)
+
       if (val && typeof val.data === "string" && val.data.length > 0) {
         this.recordDownloadBytes(val.data.length + 32)
         try {
@@ -632,6 +803,14 @@ export class FirebaseYjsProvider {
           // Ignore malformed awareness payload
         }
       }
+
+      if (
+        wasSolo &&
+        this.latestLocalAwarenessB64 &&
+        this.latestLocalAwarenessB64 !== this.lastFlushedAwarenessB64
+      ) {
+        writeAwarenessPayload(this.latestLocalAwarenessB64)
+      }
     }
 
     const unsubPresenceAdded = onChildAdded(this.presenceRootRef, applyPresenceSnap)
@@ -639,28 +818,18 @@ export class FirebaseYjsProvider {
     const unsubPresenceRemoved = onChildRemoved(this.presenceRootRef, (snap: DataSnapshot) => {
       if (this.destroyed || !snap.key) return
       this.remoteSameUidStartedAt.delete(snap.key)
+      this.remotePresenceKeys.delete(snap.key)
+      if (this.remotePresenceKeys.size === 0 && this.awarenessThrottleTimer !== null) {
+        window.clearTimeout(this.awarenessThrottleTimer)
+        this.awarenessThrottleTimer = null
+        this.pendingAwarenessB64 = null
+      }
       const clientId = Number(snap.key)
       if (!Number.isNaN(clientId) && clientId !== this.ydoc.clientID) {
         removeAwarenessStates(this.awareness, [clientId], "remote")
       }
     })
     this.unsubscribers.push(unsubPresenceAdded, unsubPresenceChanged, unsubPresenceRemoved)
-
-    const writeAwarenessPayload = (b64: string) => {
-      if (this.destroyed || this.superseded) return
-      this.lastAwarenessWriteAt = Date.now()
-      void update(this.localPresenceRef, {
-        data: b64,
-        uid: this.opts.uid,
-        ts: Date.now(),
-      })
-        .then(() => {
-          if (this.destroyed) {
-            void remove(this.localPresenceRef).catch(() => undefined)
-          }
-        })
-        .catch(() => undefined)
-    }
 
     const onAwarenessUpdate = (
       changes: { added: number[]; updated: number[]; removed: number[] },
@@ -674,7 +843,8 @@ export class FirebaseYjsProvider {
       if (changes.added.includes(localId) || changes.updated.includes(localId)) {
         const localState = this.awareness.getLocalState()
         if (!localState) {
-          this.lastAwarenessB64 = ""
+          this.latestLocalAwarenessB64 = ""
+          this.lastFlushedAwarenessB64 = ""
           this.pendingAwarenessB64 = null
           if (this.awarenessThrottleTimer !== null) {
             window.clearTimeout(this.awarenessThrottleTimer)
@@ -684,34 +854,46 @@ export class FirebaseYjsProvider {
         } else {
           const encoded = encodeAwarenessUpdate(this.awareness, [localId])
           const b64 = uint8ToBase64(encoded)
-          if (b64 !== this.lastAwarenessB64) {
-            this.lastAwarenessB64 = b64
-            const elapsed = Date.now() - this.lastAwarenessWriteAt
-            if (
-              !this.hasWrittenInitialAwareness ||
-              (elapsed >= AWARENESS_WRITE_THROTTLE_MS && this.awarenessThrottleTimer === null)
-            ) {
-              this.hasWrittenInitialAwareness = true
-              this.pendingAwarenessB64 = null
-              writeAwarenessPayload(b64)
-            } else {
-              this.pendingAwarenessB64 = b64
-              if (this.awarenessThrottleTimer === null) {
-                const waitMs = Math.max(40, AWARENESS_WRITE_THROTTLE_MS - elapsed)
-                this.awarenessThrottleTimer = window.setTimeout(() => {
-                  this.awarenessThrottleTimer = null
-                  const queued = this.pendingAwarenessB64
-                  this.pendingAwarenessB64 = null
-                  if (queued) {
-                    writeAwarenessPayload(queued)
-                  }
-                }, waitMs)
-              }
+          this.latestLocalAwarenessB64 = b64
+
+          if (!this.hasWrittenInitialAwareness) {
+            this.hasWrittenInitialAwareness = true
+            this.pendingAwarenessB64 = null
+            writeAwarenessPayload(b64)
+            return
+          }
+
+          // Suppress high-frequency cursor/selection writes when editing solo
+          if (this.remotePresenceKeys.size === 0 || b64 === this.lastFlushedAwarenessB64) {
+            return
+          }
+
+          const elapsed = Date.now() - this.lastAwarenessWriteAt
+          if (elapsed >= AWARENESS_WRITE_THROTTLE_MS && this.awarenessThrottleTimer === null) {
+            this.pendingAwarenessB64 = null
+            writeAwarenessPayload(b64)
+          } else {
+            this.pendingAwarenessB64 = b64
+            if (this.awarenessThrottleTimer === null) {
+              const waitMs = Math.max(40, AWARENESS_WRITE_THROTTLE_MS - elapsed)
+              this.awarenessThrottleTimer = window.setTimeout(() => {
+                this.awarenessThrottleTimer = null
+                const queued = this.pendingAwarenessB64
+                this.pendingAwarenessB64 = null
+                if (
+                  queued &&
+                  this.remotePresenceKeys.size > 0 &&
+                  queued !== this.lastFlushedAwarenessB64
+                ) {
+                  writeAwarenessPayload(queued)
+                }
+              }, waitMs)
             }
           }
         }
       } else if (changes.removed.includes(localId)) {
-        this.lastAwarenessB64 = ""
+        this.latestLocalAwarenessB64 = ""
+        this.lastFlushedAwarenessB64 = ""
         this.pendingAwarenessB64 = null
         if (this.awarenessThrottleTimer !== null) {
           window.clearTimeout(this.awarenessThrottleTimer)
@@ -809,6 +991,11 @@ export class FirebaseYjsProvider {
       }
       await set(newRef, b64)
       this.inFlightFlushes.delete(merged)
+      if (newRef.key) {
+        this.advanceLastUpdateKey(newRef.key)
+      }
+      this.accumulatedUpdateBytes += b64.length
+      this.cacheDirty = true
       this.retryAttempt = 0
       if (this.retryTimer !== null) {
         window.clearTimeout(this.retryTimer)
@@ -820,14 +1007,19 @@ export class FirebaseYjsProvider {
           this.dirtyPersistTimer = null
         }
         void saveCachedDirtyUpdate(this.opts.docPath, null)
+        this.scheduleCachePersist()
       }
       this.storageDirty = true
       this.reportStorageSize(false)
       if (!this.destroyed && this.pendingUpdates.length === 0) {
         this.emitStatus("synced")
       }
-      if (!this.destroyed && this.synced && b64.length >= LARGE_UPDATE_COMPACT_BYTES) {
-        void this.compactUpdates(true)
+      if (
+        !this.destroyed &&
+        this.synced &&
+        shouldTriggerCompaction(this.knownUpdateKeys.size, this.accumulatedUpdateBytes)
+      ) {
+        void this.compactUpdates(this.accumulatedUpdateBytes >= LARGE_UPDATE_COMPACT_BYTES)
       }
     } catch (err) {
       this.inFlightFlushes.delete(merged)
@@ -909,7 +1101,16 @@ export class FirebaseYjsProvider {
         this.localCompactedAt = committedAt
         this.currentSnapshotUpdatedAt = committedAt
         this.currentSnapshotRev = committedRev
-        void saveCachedDocSnapshot(this.opts.docPath, committedBytes, committedAt, committedRev)
+        this.lastUpdateKey = null
+        this.accumulatedUpdateBytes = 0
+        this.cacheDirty = false
+        void saveCachedDocSnapshot(
+          this.opts.docPath,
+          committedBytes,
+          committedAt,
+          committedRev,
+          null,
+        )
         for (const key of committedKeys) {
           this.knownUpdateKeys.delete(key)
         }
@@ -924,6 +1125,11 @@ export class FirebaseYjsProvider {
 
   public destroy(): void {
     if (this.destroyed) return
+    if (this.cachePersistTimer !== null) {
+      window.clearTimeout(this.cachePersistTimer)
+      this.cachePersistTimer = null
+    }
+    this.persistCachedStateNow()
     this.persistDirtyNow()
     void this.flushPendingUpdates()
     if (this.storageDirty) {

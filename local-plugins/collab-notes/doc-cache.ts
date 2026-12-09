@@ -2,17 +2,34 @@ const DB_NAME = "hd-collab-notes-cache"
 const DB_VERSION = 1
 const STORE_NAME = "docs"
 const MAX_CACHED_DOCS = 120
+const MAX_MEMORY_DOCS = 30
 
 export interface CachedDocRecord {
   docPath: string
   snapshotBytes: Uint8Array | null
   snapshotUpdatedAt: number | null
   snapshotRev: string | null
+  lastUpdateKey: string | null
   dirtyUpdate: Uint8Array | null
   lastAccessedAt: number
 }
 
 let dbPromise: Promise<IDBDatabase | null> | null = null
+const memoryCache = new Map<string, CachedDocRecord>()
+
+function cloneRecord(rec: CachedDocRecord): CachedDocRecord {
+  return { ...rec }
+}
+
+function touchMemoryCache(rec: CachedDocRecord): void {
+  memoryCache.delete(rec.docPath)
+  memoryCache.set(rec.docPath, cloneRecord(rec))
+  while (memoryCache.size > MAX_MEMORY_DOCS) {
+    const oldestKey = memoryCache.keys().next().value
+    if (typeof oldestKey !== "string") break
+    memoryCache.delete(oldestKey)
+  }
+}
 
 function openCacheDb(): Promise<IDBDatabase | null> {
   if (typeof window === "undefined" || typeof window.indexedDB === "undefined") {
@@ -62,12 +79,25 @@ function normalizeBytes(val: unknown): Uint8Array | null {
   return null
 }
 
+function normalizeRecord(docPath: string, raw: Partial<CachedDocRecord>): CachedDocRecord {
+  return {
+    docPath,
+    snapshotBytes: normalizeBytes(raw.snapshotBytes),
+    snapshotUpdatedAt: typeof raw.snapshotUpdatedAt === "number" ? raw.snapshotUpdatedAt : null,
+    snapshotRev: typeof raw.snapshotRev === "string" ? raw.snapshotRev : null,
+    lastUpdateKey: typeof raw.lastUpdateKey === "string" ? raw.lastUpdateKey : null,
+    dirtyUpdate: normalizeBytes(raw.dirtyUpdate),
+    lastAccessedAt: typeof raw.lastAccessedAt === "number" ? raw.lastAccessedAt : 0,
+  }
+}
+
 function createEmptyRecord(docPath: string): CachedDocRecord {
   return {
     docPath,
     snapshotBytes: null,
     snapshotUpdatedAt: null,
     snapshotRev: null,
+    lastUpdateKey: null,
     dirtyUpdate: null,
     lastAccessedAt: Date.now(),
   }
@@ -91,7 +121,9 @@ async function pruneIfNeeded(db: IDBDatabase): Promise<void> {
           .sort((a, b) => Number(a.lastAccessedAt || 0) - Number(b.lastAccessedAt || 0))
         const toRemove = rows.length - MAX_CACHED_DOCS
         for (let i = 0; i < Math.min(toRemove, evictable.length); i++) {
-          store.delete(evictable[i].docPath)
+          const evictedPath = evictable[i].docPath
+          memoryCache.delete(evictedPath)
+          store.delete(evictedPath)
         }
         resolve()
       }
@@ -103,6 +135,13 @@ async function pruneIfNeeded(db: IDBDatabase): Promise<void> {
 }
 
 export async function loadCachedDoc(docPath: string): Promise<CachedDocRecord | null> {
+  const memHit = memoryCache.get(docPath)
+  if (memHit) {
+    memHit.lastAccessedAt = Date.now()
+    touchMemoryCache(memHit)
+    return cloneRecord(memHit)
+  }
+
   const db = await openCacheDb()
   if (!db) return null
 
@@ -116,15 +155,9 @@ export async function loadCachedDoc(docPath: string): Promise<CachedDocRecord | 
           resolve(null)
           return
         }
-        resolve({
-          docPath,
-          snapshotBytes: normalizeBytes(raw.snapshotBytes),
-          snapshotUpdatedAt:
-            typeof raw.snapshotUpdatedAt === "number" ? raw.snapshotUpdatedAt : null,
-          snapshotRev: typeof raw.snapshotRev === "string" ? raw.snapshotRev : null,
-          dirtyUpdate: normalizeBytes(raw.dirtyUpdate),
-          lastAccessedAt: typeof raw.lastAccessedAt === "number" ? raw.lastAccessedAt : 0,
-        })
+        const normalized = normalizeRecord(docPath, raw)
+        touchMemoryCache(normalized)
+        resolve(cloneRecord(normalized))
       }
       req.onerror = () => resolve(null)
     } catch {
@@ -138,7 +171,20 @@ export async function saveCachedDocSnapshot(
   snapshotBytes: Uint8Array | null,
   snapshotUpdatedAt: number | null,
   snapshotRev: string | null,
+  lastUpdateKey: string | null = null,
 ): Promise<void> {
+  const existingMem = memoryCache.get(docPath)
+  const memNext: CachedDocRecord = {
+    docPath,
+    snapshotBytes,
+    snapshotUpdatedAt,
+    snapshotRev,
+    lastUpdateKey,
+    dirtyUpdate: existingMem?.dirtyUpdate ?? null,
+    lastAccessedAt: Date.now(),
+  }
+  touchMemoryCache(memNext)
+
   const db = await openCacheDb()
   if (!db) return
 
@@ -156,7 +202,8 @@ export async function saveCachedDocSnapshot(
           snapshotBytes,
           snapshotUpdatedAt,
           snapshotRev,
-          dirtyUpdate: normalizeBytes(existing?.dirtyUpdate),
+          lastUpdateKey,
+          dirtyUpdate: memNext.dirtyUpdate ?? normalizeBytes(existing?.dirtyUpdate),
           lastAccessedAt: Date.now(),
         }
         store.put(next)
@@ -178,6 +225,21 @@ export async function saveCachedDirtyUpdate(
   docPath: string,
   dirtyUpdate: Uint8Array | null,
 ): Promise<void> {
+  const existingMem = memoryCache.get(docPath)
+  if (existingMem) {
+    if (!dirtyUpdate && !existingMem.snapshotBytes) {
+      memoryCache.delete(docPath)
+    } else {
+      existingMem.dirtyUpdate = dirtyUpdate
+      existingMem.lastAccessedAt = Date.now()
+      touchMemoryCache(existingMem)
+    }
+  } else if (dirtyUpdate) {
+    const next = createEmptyRecord(docPath)
+    next.dirtyUpdate = dirtyUpdate
+    touchMemoryCache(next)
+  }
+
   const db = await openCacheDb()
   if (!db) return
 
@@ -200,6 +262,7 @@ export async function saveCachedDirtyUpdate(
           snapshotUpdatedAt:
             typeof existing.snapshotUpdatedAt === "number" ? existing.snapshotUpdatedAt : null,
           snapshotRev: typeof existing.snapshotRev === "string" ? existing.snapshotRev : null,
+          lastUpdateKey: typeof existing.lastUpdateKey === "string" ? existing.lastUpdateKey : null,
           dirtyUpdate,
           lastAccessedAt: Date.now(),
         }
@@ -215,6 +278,8 @@ export async function saveCachedDirtyUpdate(
 }
 
 export async function deleteCachedDoc(docPath: string): Promise<void> {
+  memoryCache.delete(docPath)
+
   const db = await openCacheDb()
   if (!db) return
 

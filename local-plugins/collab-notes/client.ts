@@ -76,6 +76,7 @@ import {
   StorageSummary,
 } from "./types"
 import {
+  ExcalidrawFactory,
   STORAGE_CACHE_TTL_MS,
   STORAGE_MANUAL_COOLDOWN_MS,
   compressImageToDataUrl,
@@ -326,15 +327,6 @@ class CollabNotesController {
           isMaster = true
         } catch {
           isMaster = false
-        }
-
-        try {
-          const nickSnap = await get(ref(db, "notes/nicknames"))
-          if (!this.destroyed && seq === this.authSeq) {
-            this.applyNicknamesSnap(nickSnap)
-          }
-        } catch {
-          // Optional if nicknames haven't been configured yet
         }
 
         if (this.destroyed || seq !== this.authSeq) return
@@ -1796,12 +1788,6 @@ class CollabNotesController {
       }
       const canvasHost = document.createElement("div")
       canvasHost.className = "hd-canvas-host"
-      const loadingNote = document.createElement("div")
-      loadingNote.className = "hd-notes-gate"
-      const loadingP = document.createElement("p")
-      loadingP.textContent = "Загрузка доски Excalidraw..."
-      loadingNote.appendChild(loadingP)
-      canvasHost.appendChild(loadingNote)
       this.editorColEl.appendChild(canvasHost)
 
       this.session = {
@@ -1816,23 +1802,41 @@ class CollabNotesController {
       }
       this.updateViewModeUi()
 
-      void ensureExcalidrawLoaded()
-        .then((createBoard) => {
-          if (this.destroyed || this.session.ydoc !== ydoc || this.session.provider !== provider) {
-            return
-          }
-          const board = createBoard({
-            container: canvasHost,
-            ydoc,
-            provider,
-            readOnly: this.isEffectiveReadOnly(),
-            title: cfg.title,
-            enableAwareness: cfg.enableAwareness,
-            theme: this.notesTheme,
-          })
-          this.session.board = board
-          this.updateViewModeUi()
+      const mountExcalidrawBoard = (createBoard: ExcalidrawFactory) => {
+        if (this.destroyed || this.session.ydoc !== ydoc || this.session.provider !== provider) {
+          return
+        }
+        const board = createBoard({
+          container: canvasHost,
+          ydoc,
+          provider,
+          readOnly: this.isEffectiveReadOnly(),
+          title: cfg.title,
+          enableAwareness: cfg.enableAwareness,
+          theme: this.notesTheme,
         })
+        this.session.board = board
+        this.updateViewModeUi()
+      }
+
+      const cachedFactory = (window as unknown as { __hdCreateExcalidrawBoard?: ExcalidrawFactory })
+        .__hdCreateExcalidrawBoard
+      const hasCssLoaded = Boolean(document.querySelector('link[data-hd-excalidraw-css="true"]'))
+
+      if (typeof cachedFactory === "function" && hasCssLoaded) {
+        mountExcalidrawBoard(cachedFactory)
+        return
+      }
+
+      const loadingNote = document.createElement("div")
+      loadingNote.className = "hd-notes-gate"
+      const loadingP = document.createElement("p")
+      loadingP.textContent = "Загрузка доски Excalidraw..."
+      loadingNote.appendChild(loadingP)
+      canvasHost.appendChild(loadingNote)
+
+      void ensureExcalidrawLoaded()
+        .then(mountExcalidrawBoard)
         .catch(() => {
           if (this.destroyed || this.session.ydoc !== ydoc) return
           canvasHost.innerHTML = ""
