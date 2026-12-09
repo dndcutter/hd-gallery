@@ -19,6 +19,7 @@ import {
   push,
   ref,
   remove,
+  runTransaction,
   serverTimestamp,
   set,
   update,
@@ -86,6 +87,52 @@ function base64ToUint8(base64: string): Uint8Array {
   return bytes
 }
 
+/**
+ * Merges a base64-encoded Yjs snapshot and incremental updates map into one compact Yjs state update.
+ */
+export function mergeSnapshotAndUpdates(
+  snapshotB64: string | null | undefined,
+  updates: Record<string, unknown> | null | undefined,
+): Uint8Array | null {
+  const tempDoc = new Y.Doc()
+  let applied = false
+
+  try {
+    if (typeof snapshotB64 === "string" && snapshotB64.length > 0) {
+      try {
+        const bytes = base64ToUint8(snapshotB64)
+        if (bytes.byteLength > 0) {
+          Y.applyUpdate(tempDoc, bytes)
+          applied = true
+        }
+      } catch {
+        // Ignore malformed snapshot
+      }
+    }
+
+    if (updates && typeof updates === "object") {
+      for (const val of Object.values(updates)) {
+        if (typeof val === "string" && val.length > 0) {
+          try {
+            const bytes = base64ToUint8(val)
+            if (bytes.byteLength > 0) {
+              Y.applyUpdate(tempDoc, bytes)
+              applied = true
+            }
+          } catch {
+            // Ignore malformed incremental update
+          }
+        }
+      }
+    }
+
+    if (!applied) return null
+    return Y.encodeStateAsUpdate(tempDoc)
+  } finally {
+    tempDoc.destroy()
+  }
+}
+
 export class FirebaseYjsProvider {
   public readonly ydoc: Y.Doc
   public readonly awareness: Awareness
@@ -104,6 +151,9 @@ export class FirebaseYjsProvider {
   private inFlightFlushes = new Set<Uint8Array>()
   private flushTimer: number | null = null
   private dirtyPersistTimer: number | null = null
+  private retryTimer: number | null = null
+  private retryAttempt = 0
+  private isConnected = true
   private compacting = false
   private knownUpdateKeys = new Set<string>()
   private initialUpdatesBuffer: string[] = []
@@ -164,6 +214,10 @@ export class FirebaseYjsProvider {
         if (unsub) {
           unsub()
           unsub = null
+        }
+        const idx = this.unsubscribers.indexOf(cleanup)
+        if (idx >= 0) {
+          this.unsubscribers.splice(idx, 1)
         }
       }
       this.unsubscribers.push(cleanup)
@@ -242,13 +296,16 @@ export class FirebaseYjsProvider {
     if (this.destroyed || this.refreshingSnapshot) return
     this.refreshingSnapshot = true
     try {
-      const [snapResult, revResult] = await Promise.all([
-        this.onceValue(this.snapshotRef),
-        this.onceValue(this.snapshotRevRef),
-      ])
+      const revResult = await this.onceValue(this.snapshotRevRef)
+      if (this.destroyed) return
+      const revVal = typeof revResult.val() === "string" ? (revResult.val() as string) : null
+      if (revVal && revVal === this.currentSnapshotRev) {
+        this.currentSnapshotUpdatedAt = expectedUpdatedAt
+        return
+      }
+      const snapResult = await this.onceValue(this.snapshotRef)
       if (this.destroyed) return
       const snapVal = snapResult.val()
-      const revVal = typeof revResult.val() === "string" ? (revResult.val() as string) : null
       if (typeof snapVal === "string" && snapVal.length > 0) {
         this.recordDownloadBytes(snapVal.length)
         const bytes = base64ToUint8(snapVal)
@@ -461,6 +518,23 @@ export class FirebaseYjsProvider {
     if (this.opts.enableAwareness !== false) {
       this.bindAwareness()
     }
+
+    const connectedRef = ref(this.opts.db, ".info/connected")
+    const unsubConnected = onValue(connectedRef, (snap: DataSnapshot) => {
+      if (this.destroyed) return
+      const connected = Boolean(snap.val())
+      const wasDisconnected = !this.isConnected
+      this.isConnected = connected
+      if (connected && (wasDisconnected || this.retryTimer !== null) && this.pendingUpdates.length > 0) {
+        if (this.retryTimer !== null) {
+          window.clearTimeout(this.retryTimer)
+          this.retryTimer = null
+        }
+        this.retryAttempt = 0
+        void this.flushPendingUpdates()
+      }
+    })
+    this.unsubscribers.push(unsubConnected)
 
     const onPageHide = () => {
       this.persistDirtyNow()
@@ -719,6 +793,11 @@ export class FirebaseYjsProvider {
       }
       await set(newRef, b64)
       this.inFlightFlushes.delete(merged)
+      this.retryAttempt = 0
+      if (this.retryTimer !== null) {
+        window.clearTimeout(this.retryTimer)
+        this.retryTimer = null
+      }
       if (this.inFlightFlushes.size === 0 && this.pendingUpdates.length === 0) {
         if (this.dirtyPersistTimer !== null) {
           window.clearTimeout(this.dirtyPersistTimer)
@@ -731,7 +810,7 @@ export class FirebaseYjsProvider {
       if (!this.destroyed && this.pendingUpdates.length === 0) {
         this.emitStatus("synced")
       }
-      if (!this.destroyed && b64.length >= LARGE_UPDATE_COMPACT_BYTES) {
+      if (!this.destroyed && this.synced && b64.length >= LARGE_UPDATE_COMPACT_BYTES) {
         void this.compactUpdates(true)
       }
     } catch (err) {
@@ -741,52 +820,85 @@ export class FirebaseYjsProvider {
       this.scheduleDirtyPersist()
       this.emitStatus("error", "Не удалось сохранить")
       this.opts.onError?.(err)
+      if (!this.destroyed && this.retryTimer === null) {
+        const delayMs = Math.min(15_000, 1500 * Math.pow(2, this.retryAttempt))
+        this.retryAttempt += 1
+        this.retryTimer = window.setTimeout(() => {
+          this.retryTimer = null
+          if (!this.destroyed && this.isConnected && this.pendingUpdates.length > 0) {
+            void this.flushPendingUpdates()
+          }
+        }, delayMs)
+      }
     }
   }
 
   private async compactUpdates(force = false): Promise<void> {
-    if (this.compacting || this.destroyed) return
+    if (this.compacting || this.destroyed || !this.synced) return
     this.compacting = true
     try {
-      const updatesSnap = await this.onceValue(this.updatesRef)
-      if (!updatesSnap.exists() || this.destroyed) return
+      let committedBytes: Uint8Array | null = null
+      let committedAt = 0
+      let committedRev = ""
+      let committedKeys: string[] = []
 
-      const keysToRemove: string[] = []
-      updatesSnap.forEach((childSnap) => {
-        if (childSnap.key) {
-          keysToRemove.push(childSnap.key)
-          const val = childSnap.val()
-          if (typeof val === "string" && val.length > 0 && !this.knownUpdateKeys.has(childSnap.key)) {
-            this.knownUpdateKeys.add(childSnap.key)
-            this.applyRemoteBase64(val)
+      const result = await runTransaction(
+        this.docRef,
+        (current) => {
+          committedBytes = null
+          committedAt = 0
+          committedRev = ""
+          committedKeys = []
+
+          if (this.destroyed) return undefined
+          if (current === null || current === undefined) return current
+          if (typeof current !== "object") return undefined
+
+          const obj = current as Record<string, unknown>
+          const updatesObj = obj.updates
+          if (!updatesObj || typeof updatesObj !== "object") return undefined
+
+          const keys = Object.keys(updatesObj)
+          if (keys.length === 0 || (!force && keys.length < COMPACT_THRESHOLD)) {
+            return undefined
           }
+
+          const snapshotStr = typeof obj.snapshot === "string" ? obj.snapshot : null
+          const mergedBytes = mergeSnapshotAndUpdates(
+            snapshotStr,
+            updatesObj as Record<string, unknown>,
+          )
+          if (!mergedBytes) return undefined
+
+          const compactedAt = Date.now()
+          const nextRev = createSnapshotRev()
+          committedBytes = mergedBytes
+          committedAt = compactedAt
+          committedRev = nextRev
+          committedKeys = keys
+
+          return {
+            ...obj,
+            snapshot: uint8ToBase64(mergedBytes),
+            updatedAt: compactedAt,
+            snapshotRev: nextRev,
+            updates: null,
+          }
+        },
+        { applyLocally: false },
+      )
+
+      if (result.committed && committedBytes && !this.destroyed) {
+        Y.applyUpdate(this.ydoc, committedBytes, "remote")
+        this.localCompactedAt = committedAt
+        this.currentSnapshotUpdatedAt = committedAt
+        this.currentSnapshotRev = committedRev
+        void saveCachedDocSnapshot(this.opts.docPath, committedBytes, committedAt, committedRev)
+        for (const key of committedKeys) {
+          this.knownUpdateKeys.delete(key)
         }
-        return false
-      })
-
-      if (keysToRemove.length === 0 || (!force && keysToRemove.length < COMPACT_THRESHOLD)) return
-
-      const fullState = Y.encodeStateAsUpdate(this.ydoc)
-      const compactedAt = Date.now()
-      const nextRev = createSnapshotRev()
-      this.localCompactedAt = compactedAt
-
-      const patch: Record<string, unknown> = {
-        snapshot: uint8ToBase64(fullState),
-        updatedAt: compactedAt,
-        snapshotRev: nextRev,
+        this.reportStorageSize(true)
       }
-      for (const key of keysToRemove) {
-        patch[`updates/${key}`] = null
-      }
-      await update(this.docRef, patch)
-      this.currentSnapshotUpdatedAt = compactedAt
-      this.currentSnapshotRev = nextRev
-      void saveCachedDocSnapshot(this.opts.docPath, fullState, compactedAt, nextRev)
-      for (const key of keysToRemove) {
-        this.knownUpdateKeys.delete(key)
-      }
-      this.reportStorageSize(true)
     } catch {
       // Compaction is best-effort; incremental updates remain intact
     } finally {
@@ -804,6 +916,18 @@ export class FirebaseYjsProvider {
     this.flushTrafficStats(true)
     this.destroyed = true
 
+    if (this.flushTimer !== null) {
+      window.clearTimeout(this.flushTimer)
+      this.flushTimer = null
+    }
+    if (this.dirtyPersistTimer !== null) {
+      window.clearTimeout(this.dirtyPersistTimer)
+      this.dirtyPersistTimer = null
+    }
+    if (this.retryTimer !== null) {
+      window.clearTimeout(this.retryTimer)
+      this.retryTimer = null
+    }
     if (this.awarenessThrottleTimer !== null) {
       window.clearTimeout(this.awarenessThrottleTimer)
       this.awarenessThrottleTimer = null
