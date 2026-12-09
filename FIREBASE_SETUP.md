@@ -20,13 +20,22 @@
 1. В левом меню откройте **Build -> Realtime Database -> Create Database**.
 2. Выберите ближайший регион (например, **Belgium (`europe-west1`)**) и стартуйте в **Locked mode**.
 3. Скопируйте URL базы (вида `https://<project-id>-default-rtdb.europe-west1.firebasedatabase.app`).
-4. Откройте вкладку **Rules** и вставьте содержимое файла `firebase.database.rules.json` из корня репозитория, затем нажмите **Publish**.
+4. Откройте вкладку **Rules** и вставьте правила (из шаблона `firebase.database.rules.json` или сгенерированные локально):
+   - Чтобы не редактировать JSON вручную и не засветить реальные email в git, создайте локальный (игнорируемый `.gitignore`) файл `firebase.participants.local.json`:
+     ```json
+     {
+       "master": "master@example.com",
+       "players": ["player1@example.com", "player2@example.com"]
+     }
+     ```
+   - Запустите `node scripts/generate-firebase-rules.mjs` — скрипт создаст `firebase.database.rules.local.json` с экранированными регулярками и строгой `.validate`-схемой. (Проверить шаблон без локального файла можно через `node scripts/generate-firebase-rules.mjs --example`.)
+   - Вставьте содержимое `firebase.database.rules.local.json` в **Firebase Console → Realtime Database → Rules** и нажмите **Publish**.
 
    В правилах уже настроено:
    - личные папки игроков (`notes/personal/<uid>`) доступны владельцу (чтение и запись) и мастеру (чтение и редактирование);
-   - список игроков (`notes/players`) и редактирование ников (`notes/nicknames`) видны и доступны мастеру;
-   - белый список почт и почта мастера задаются только в правилах в консоли Firebase (не хранятся в репозитории);
-   - замените `master@example.com` и `player1@example.com` в **Firebase Console → Realtime Database → Rules** на реальные Google-почты участников и нажмите **Publish**.
+   - список игроков (`notes/players`), ники (`notes/nicknames`), метрики хранения и трафика (`notes/storage`, `notes/traffic`) защищены строгими `.validate`-правилами и проверкой email с флагом `i` (без учёта регистра);
+   - не-мастер не может удалить непустую общую заметку (`notes/shared/<noteId>`);
+   - белый список почт и почта мастера хранятся только локально и в консоли Firebase (не попадают в репозиторий).
 
 ## 4. Подключение ключей к сайту
 

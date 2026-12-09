@@ -13,3 +13,5 @@ replit.nix
 .quartz/
 quartz/cli/tui/dist/
 .turbo/
+firebase.participants.local.json
+firebase.database.rules.local.json

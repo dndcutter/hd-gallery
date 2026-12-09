@@ -5,18 +5,22 @@
     "notes": {
       "nicknames": {
         ".read": "auth != null && auth.token.email_verified == true && auth.token.email.matches(/^(master@example\\.com|player1@example\\.com|player2@example\\.com)$/i)",
-        ".write": "auth != null && auth.token.email_verified == true && auth.token.email == 'master@example.com'"
+        "$emailKey": {
+          ".write": "auth != null && auth.token.email_verified == true && auth.token.email.matches(/^master@example\\.com$/i)",
+          ".validate": "newData.isString() && newData.val().length <= 80"
+        }
       },
       "storage": {
-        ".read": "auth != null && auth.token.email_verified == true && auth.token.email == 'master@example.com'",
+        ".read": "auth != null && auth.token.email_verified == true && auth.token.email.matches(/^master@example\\.com$/i)",
         "$docKey": {
           ".write": "auth != null && auth.token.email_verified == true && auth.token.email.matches(/^(master@example\\.com|player1@example\\.com|player2@example\\.com)$/i)",
-          ".validate": "newData.isNumber() && newData.val() >= 0"
+          ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 104857600"
         }
       },
       "traffic": {
-        ".read": "auth != null && auth.token.email_verified == true && auth.token.email == 'master@example.com'",
+        ".read": "auth != null && auth.token.email_verified == true && auth.token.email.matches(/^master@example\\.com$/i)",
         "$month": {
+          ".validate": "$month.matches(/^\\d{4}-\\d{2}$/)",
           "downloadBytes": {
             ".write": "auth != null && auth.token.email_verified == true && auth.token.email.matches(/^(master@example\\.com|player1@example\\.com|player2@example\\.com)$/i)",
             ".validate": "newData.isNumber() && newData.val() >= (data.exists() ? data.val() : 0)"
@@ -25,22 +29,147 @@
       },
       "shared": {
         "$noteId": {
+          ".write": "auth != null && auth.token.email_verified == true && auth.token.email.matches(/^(master@example\\.com|player1@example\\.com|player2@example\\.com)$/i) && (newData.exists() || !data.child('snapshot').exists() || auth.token.email.matches(/^master@example\\.com$/i))",
+          "snapshot": {
+            ".validate": "newData.isString() && newData.val().length <= 16000000"
+          },
+          "snapshotRev": {
+            ".validate": "newData.isString() && newData.val().length <= 128"
+          },
+          "updatedAt": {
+            ".validate": "newData.isNumber() && newData.val() >= 0"
+          },
+          "updates": {
+            "$updateId": {
+              ".validate": "newData.isString() && newData.val().length <= 4000000"
+            }
+          },
+          "presence": {
+            "$clientId": {
+              ".validate": "newData.hasChildren(['uid'])",
+              "uid": {
+                ".validate": "newData.isString() && newData.val() === auth.uid"
+              },
+              "ts": {
+                ".validate": "newData.isNumber()"
+              },
+              "startedAt": {
+                ".validate": "newData.isNumber()"
+              },
+              "data": {
+                ".validate": "newData.isString() && newData.val().length <= 65536"
+              },
+              "$other": {
+                ".validate": false
+              }
+            }
+          },
+          "$other": {
+            ".validate": false
+          },
           ".read": "auth != null && auth.token.email_verified == true && auth.token.email.matches(/^(master@example\\.com|player1@example\\.com|player2@example\\.com)$/i)",
-          ".write": "auth != null && auth.token.email_verified == true && auth.token.email.matches(/^(master@example\\.com|player1@example\\.com|player2@example\\.com)$/i)",
           ".validate": "$noteId.matches(/^[a-z0-9-]+$/)"
         }
       },
       "players": {
-        ".read": "auth != null && auth.token.email_verified == true && auth.token.email == 'master@example.com'",
+        ".read": "auth != null && auth.token.email_verified == true && auth.token.email.matches(/^master@example\\.com$/i)",
         "$uid": {
-          ".read": "auth != null && auth.token.email_verified == true && auth.token.email.matches(/^(master@example\\.com|player1@example\\.com|player2@example\\.com)$/i) && (auth.uid === $uid || auth.token.email == 'master@example.com')",
-          ".write": "auth != null && auth.token.email_verified == true && auth.token.email.matches(/^(master@example\\.com|player1@example\\.com|player2@example\\.com)$/i) && (auth.uid === $uid || auth.token.email == 'master@example.com')"
+          ".read": "auth != null && auth.token.email_verified == true && auth.token.email.matches(/^(master@example\\.com|player1@example\\.com|player2@example\\.com)$/i) && (auth.uid === $uid || auth.token.email.matches(/^master@example\\.com$/i))",
+          ".write": "auth != null && auth.token.email_verified == true && auth.token.email.matches(/^(master@example\\.com|player1@example\\.com|player2@example\\.com)$/i) && (auth.uid === $uid || auth.token.email.matches(/^master@example\\.com$/i))",
+          ".validate": "newData.hasChildren(['uid', 'displayName', 'updatedAt'])",
+          "uid": {
+            ".validate": "newData.isString() && newData.val() === $uid"
+          },
+          "displayName": {
+            ".validate": "newData.isString() && newData.val().length <= 120"
+          },
+          "email": {
+            ".validate": "newData.isString() && newData.val().length <= 254"
+          },
+          "photoURL": {
+            ".validate": "newData.isString() && newData.val().length <= 2048"
+          },
+          "updatedAt": {
+            ".validate": "newData.isNumber()"
+          },
+          "$other": {
+            ".validate": false
+          }
         }
       },
       "personal": {
         "$uid": {
-          ".read": "auth != null && auth.token.email_verified == true && auth.token.email.matches(/^(master@example\\.com|player1@example\\.com|player2@example\\.com)$/i) && (auth.uid === $uid || auth.token.email == 'master@example.com')",
-          ".write": "auth != null && auth.token.email_verified == true && auth.token.email.matches(/^(master@example\\.com|player1@example\\.com|player2@example\\.com)$/i) && (auth.uid === $uid || auth.token.email == 'master@example.com')"
+          ".read": "auth != null && auth.token.email_verified == true && auth.token.email.matches(/^(master@example\\.com|player1@example\\.com|player2@example\\.com)$/i) && (auth.uid === $uid || auth.token.email.matches(/^master@example\\.com$/i))",
+          ".write": "auth != null && auth.token.email_verified == true && auth.token.email.matches(/^(master@example\\.com|player1@example\\.com|player2@example\\.com)$/i) && (auth.uid === $uid || auth.token.email.matches(/^master@example\\.com$/i))",
+          "meta": {
+            "$noteId": {
+              ".validate": "$noteId.matches(/^[A-Za-z0-9_-]+$/) && newData.hasChildren(['title', 'kind', 'updatedAt'])",
+              "title": {
+                ".validate": "newData.isString() && newData.val().length <= 200"
+              },
+              "kind": {
+                ".validate": "newData.isString() && (newData.val() === 'doc' || newData.val() === 'canvas' || newData.val() === 'sheet')"
+              },
+              "order": {
+                ".validate": "newData.isNumber()"
+              },
+              "createdAt": {
+                ".validate": "newData.isNumber()"
+              },
+              "updatedAt": {
+                ".validate": "newData.isNumber()"
+              },
+              "$other": {
+                ".validate": false
+              }
+            }
+          },
+          "docs": {
+            "$noteId": {
+              ".write": "auth != null && auth.token.email_verified == true && auth.token.email.matches(/^(master@example\\.com|player1@example\\.com|player2@example\\.com)$/i) && (auth.uid === $uid || auth.token.email.matches(/^master@example\\.com$/i))",
+              "snapshot": {
+                ".validate": "newData.isString() && newData.val().length <= 16000000"
+              },
+              "snapshotRev": {
+                ".validate": "newData.isString() && newData.val().length <= 128"
+              },
+              "updatedAt": {
+                ".validate": "newData.isNumber() && newData.val() >= 0"
+              },
+              "updates": {
+                "$updateId": {
+                  ".validate": "newData.isString() && newData.val().length <= 4000000"
+                }
+              },
+              "presence": {
+                "$clientId": {
+                  ".validate": "newData.hasChildren(['uid'])",
+                  "uid": {
+                    ".validate": "newData.isString() && newData.val() === auth.uid"
+                  },
+                  "ts": {
+                    ".validate": "newData.isNumber()"
+                  },
+                  "startedAt": {
+                    ".validate": "newData.isNumber()"
+                  },
+                  "data": {
+                    ".validate": "newData.isString() && newData.val().length <= 65536"
+                  },
+                  "$other": {
+                    ".validate": false
+                  }
+                }
+              },
+              "$other": {
+                ".validate": false
+              },
+              ".validate": "$noteId.matches(/^[A-Za-z0-9_-]+$/)"
+            }
+          },
+          "$other": {
+            ".validate": false
+          }
         }
       }
     }
