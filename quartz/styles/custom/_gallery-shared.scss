@@ -1,0 +1,135 @@
+/* Общие стили карусели и карточек погибших персонажей для NPC и PC галерей */
+
+@mixin carousel($controls-bg: rgba(23, 13, 8, 0.72)) {
+  .npc-carousel .carousel-slide {
+    width: 100%;
+    display: none;
+  }
+
+  .npc-carousel .carousel-slide.active {
+    display: block;
+    animation: fadeIn 0.25s ease;
+  }
+
+  /* Аккуратная панель стрелок внизу изображения */
+  .npc-carousel .carousel-controls {
+    position: absolute;
+    bottom: 8px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    background: $controls-bg;
+    backdrop-filter: blur(4px);
+    border: 1px solid var(--manor-gold-soft);
+    border-radius: 16px;
+    padding: 2px 8px;
+    z-index: 10;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+    user-select: none;
+  }
+
+  .npc-carousel .carousel-arrow {
+    background: transparent;
+    border: none;
+    color: var(--manor-gold);
+    font-size: 1.25rem;
+    line-height: 1;
+    cursor: pointer;
+    padding: 0 4px;
+    margin: 0;
+    opacity: 0.75;
+    transition: all 0.15s ease;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+
+    &:hover {
+      opacity: 1;
+      color: #ffffff;
+      transform: scale(1.2);
+    }
+  }
+
+  .npc-carousel .carousel-badge {
+    font-size: 0.72rem;
+    font-weight: 600;
+    color: var(--manor-gold);
+    letter-spacing: 0.05em;
+    padding: 0 2px;
+    pointer-events: none;
+  }
+}
+
+@mixin dead-card {
+  /* Статус: Погиб (зачёркнут в Markdown) */
+  .npc-card.is-dead {
+    border-color: rgba(130, 20, 25, 0.5) !important;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25) !important;
+
+    h2,
+    h3 {
+      del,
+      s {
+        text-decoration: none !important;
+        color: inherit !important;
+        opacity: 1 !important;
+      }
+    }
+
+    .npc-portrait img,
+    .npc-carousel img {
+      filter: grayscale(88%) contrast(1.1) brightness(0.72) !important;
+      border-color: rgba(130, 20, 25, 0.6) !important;
+      transition: filter 0.35s ease, border-color 0.35s ease !important;
+    }
+
+    .npc-portrait,
+    .npc-carousel {
+      &::after {
+        content: "" !important;
+        position: absolute !important;
+        top: 0 !important;
+        left: 0 !important;
+        width: 100% !important;
+        height: 100% !important;
+        pointer-events: none !important;
+        border-radius: 90px 90px 6px 6px !important;
+        background-image: url("./static/blood-splatter.svg") !important;
+        background-size: cover !important;
+        background-position: center !important;
+        background-repeat: no-repeat !important;
+        opacity: 0.92 !important;
+        transition: opacity 0.35s ease, transform 0.35s ease !important;
+        z-index: 6 !important;
+      }
+    }
+
+    /* Наведение курсора: кровь и обесцвечивание исчезают! */
+    &:hover {
+      border-color: var(--manor-gold) !important;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25), 0 0 14px var(--manor-gold-soft) !important;
+
+      h2,
+      h3 {
+        del,
+        s {
+          opacity: 1 !important;
+        }
+      }
+
+      .npc-portrait img,
+      .npc-carousel img {
+        filter: none !important;
+        border-color: var(--manor-gold) !important;
+      }
+
+      .npc-portrait::after,
+      .npc-carousel::after {
+        opacity: 0 !important;
+        transform: scale(1.03) !important;
+      }
+    }
+  }
+}

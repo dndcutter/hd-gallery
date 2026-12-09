@@ -1,0 +1,156 @@
+@use "./gallery-shared";
+
+/* ============================================================
+   NPC GALLERY (D&D Cards Grid)
+   Активируется через: cssclasses: [npc-gallery]
+   ============================================================ */
+
+.npc-gallery {
+  /* 3. Скрываем кнопки копирования / якорные ссылки заголовков для идеального центрирования */
+  a[role="anchor"],
+  h1 > a[role="anchor"],
+  h2 > a[role="anchor"],
+  h3 > a[role="anchor"],
+  h4 > a[role="anchor"],
+  [id] > a[href^="#"] {
+    display: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    width: 0 !important;
+    height: 0 !important;
+    pointer-events: none !important;
+  }
+
+  /* Сетка карточек (автоматическая .npc-grid или ul) */
+  .npc-grid,
+  ul {
+    display: grid !important;
+    grid-template-columns: repeat(auto-fill, minmax(215px, 1fr)) !important;
+    gap: 1.5rem !important;
+    list-style: none !important;
+    padding: 4px 6px !important;
+    margin: 1.5rem 0 2.5rem 0 !important;
+    box-sizing: border-box !important;
+    width: 100% !important;
+  }
+
+  /* Сама карточка NPC */
+  .npc-card,
+  ul > li {
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: center !important;
+    background: var(--light) !important;
+    border: 1.5px solid var(--manor-gold-soft) !important;
+    border-radius: 12px !important;
+    padding: 0.85rem !important;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.08) !important;
+    transition: transform 0.25s ease, box-shadow 0.25s ease, border-color 0.25s ease !important;
+    text-align: center !important;
+    position: relative !important;
+    isolation: isolate !important;
+    box-sizing: border-box !important;
+    margin-bottom: 0 !important;
+
+    &:hover {
+      transform: translateY(-4px) !important;
+      border-color: var(--manor-gold) !important;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18), 0 0 12px var(--manor-gold-soft) !important;
+    }
+  }
+
+  /* Тёмная тема */
+  :root[saved-theme="dark"] & .npc-card,
+  :root[saved-theme="dark"] & ul > li,
+  .theme-dark & .npc-card,
+  .theme-dark & ul > li {
+    background: rgba(23, 13, 8, 0.85) !important;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45) !important;
+  }
+
+  /* Контейнер портрета */
+  .npc-portrait,
+  .npc-carousel,
+  ul > li .lightbox-wrapper,
+  ul > li .internal-embed {
+    width: 100% !important;
+    position: relative !important;
+    display: flex !important;
+    justify-content: center !important;
+    align-items: center !important;
+    margin: 0 auto 0.75rem auto !important;
+    box-sizing: border-box !important;
+    overflow: visible !important;
+  }
+
+  .npc-portrait .lightbox-wrapper,
+  .npc-portrait .internal-embed,
+  .npc-carousel .lightbox-wrapper,
+  .npc-carousel .internal-embed {
+    width: 100% !important;
+    max-width: 100% !important;
+    box-sizing: border-box !important;
+    overflow: visible !important;
+  }
+
+  /* Изображение портрета */
+  .npc-card img,
+  ul > li img {
+    width: 100% !important;
+    max-width: 100% !important;
+    height: 260px !important;
+    object-fit: cover !important;
+    object-position: top center !important;
+    border-radius: 90px 90px 6px 6px !important; /* Готическая арка */
+    border: 1.5px solid var(--manor-gold-soft) !important;
+    margin: 0 auto !important;
+    display: block !important;
+    box-sizing: border-box !important;
+    transition: transform 0.3s ease, border-color 0.3s ease !important;
+  }
+
+  .npc-card:hover img,
+  ul > li:hover img {
+    border-color: var(--manor-gold) !important;
+  }
+
+  /* Имя персонажа */
+  .npc-card h3,
+  .npc-card h2,
+  ul > li h3 {
+    margin: 0.2rem 0 !important;
+    font-size: 1.1rem !important;
+    color: var(--manor-red) !important;
+    letter-spacing: 0.05em !important;
+    border: none !important;
+    padding: 0 !important;
+    text-align: center !important;
+    width: 100% !important;
+
+    /* Скрываем стрелочки сворачивания заголовков Obsidian/Quartz */
+    .heading-collapse-indicator,
+    .svg-icon,
+    .right-triangle,
+    svg {
+      display: none !important;
+      width: 0 !important;
+      height: 0 !important;
+      visibility: hidden !important;
+      pointer-events: none !important;
+    }
+  }
+
+  /* Подпись / описание */
+  .npc-card .npc-desc,
+  ul > li em,
+  ul > li p:not(:has(img)):not(:has(.lightbox-wrapper)) {
+    margin: 0 !important;
+    font-size: 0.85rem !important;
+    color: var(--manor-green) !important;
+    line-height: 1.35 !important;
+    text-align: center !important;
+  }
+
+  @include gallery-shared.carousel(rgba(23, 13, 8, 0.72));
+  @include gallery-shared.dead-card;
+}

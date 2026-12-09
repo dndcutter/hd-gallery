@@ -1,0 +1,458 @@
+/* ============================================================
+   FAMILY TREE (Родословная семьи Корвинар)
+   Активируется через: cssclasses: [family-tree-page]
+   ============================================================ */
+
+.family-tree-page {
+  .ft-wrapper {
+    max-width: 820px;
+    margin: 1.5rem auto 2rem auto;
+    padding: 0.5rem 0;
+  }
+
+  .ft-gen-root {
+    max-width: 410px;
+    margin: 0 auto;
+  }
+
+  .ft-couple {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 48px minmax(0, 1fr);
+    align-items: end;
+    position: relative;
+    padding-bottom: 18px;
+
+    /* U-образная скоба брака под супругами */
+    &::after {
+      content: "";
+      position: absolute;
+      bottom: 0;
+      left: calc((100% - 48px) / 4);
+      right: calc((100% - 48px) / 4);
+      height: 12px;
+      border: 2px solid var(--manor-gold-soft);
+      border-top: none;
+      border-radius: 0 0 6px 6px;
+      pointer-events: none;
+    }
+  }
+
+  .ft-union {
+    display: flex;
+    justify-content: center;
+    align-items: flex-end;
+    height: 100%;
+    position: relative;
+    z-index: 2;
+  }
+
+  .ft-rings {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--manor-gold);
+    background: var(--light);
+    padding: 0 4px;
+    transform: translateY(15px);
+  }
+
+  .ft-node {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    padding: 0.25rem 0.25rem 0 0.25rem;
+    position: relative;
+    z-index: 1;
+  }
+
+  .ft-name {
+    font-family: var(--headerFont);
+    font-size: 0.98rem;
+    font-weight: 700;
+    line-height: 1.25;
+    color: var(--manor-red);
+    letter-spacing: 0.03em;
+    border-bottom: none !important;
+    font-style: normal !important;
+    padding: 0 0.2rem;
+    text-decoration: none;
+    transition: color 0.2s ease, transform 0.2s ease;
+  }
+
+  a.ft-name:hover {
+    color: var(--manor-gold);
+  }
+
+  .ft-role {
+    font-size: 0.74rem;
+    font-style: italic;
+    color: var(--manor-green);
+    line-height: 1.25;
+    margin-top: 2px;
+  }
+
+  .ft-flourish {
+    width: 100%;
+    max-width: 165px;
+    height: 26px;
+    margin-top: 4px;
+    background-image: url("./static/text-frame.webp");
+    background-repeat: no-repeat;
+    background-position: center center;
+    background-size: contain;
+    filter: sepia(0.35) brightness(0.85);
+    opacity: 0.88;
+    pointer-events: none;
+  }
+
+  .ft-node.is-mystery {
+    .ft-name {
+      color: var(--gray);
+      letter-spacing: 0.14em;
+    }
+
+    .ft-role {
+      opacity: 0.75;
+    }
+
+    .ft-flourish {
+      opacity: 0.45;
+    }
+  }
+
+  .ft-split-connector {
+    width: 100%;
+    height: 68px;
+    display: block;
+
+    svg {
+      width: 100%;
+      height: 100%;
+      display: block;
+      overflow: visible;
+
+      path {
+        fill: none;
+        stroke: var(--manor-gold-soft);
+        stroke-width: 2;
+        vector-effect: non-scaling-stroke;
+      }
+    }
+  }
+
+  .ft-branches {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0;
+    align-items: start;
+  }
+
+  .ft-branch {
+    padding: 0 0.85rem;
+    box-sizing: border-box;
+  }
+
+  .ft-branch-label {
+    display: none;
+    font-family: var(--headerFont);
+    font-size: 0.78rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--manor-gold);
+    text-align: center;
+    margin-bottom: 0.65rem;
+    padding-bottom: 0.25rem;
+    border-bottom: 1px solid var(--manor-gold-soft);
+  }
+
+  .ft-drop-connector {
+    height: 54px;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    position: relative;
+
+    .ft-line {
+      width: 0;
+      height: 100%;
+      border-left: 2px solid var(--manor-gold-soft);
+    }
+
+    &.is-uncertain .ft-line {
+      border-left-style: dashed;
+      border-left-color: var(--manor-red-soft);
+    }
+  }
+
+  .ft-question-badge {
+    position: absolute;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    background: var(--light);
+    border: 1.5px solid var(--manor-red);
+    color: var(--manor-red);
+    font-family: var(--headerFont);
+    font-size: 0.8rem;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    line-height: 1;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+
+    &.inline {
+      position: static;
+      width: 18px;
+      height: 18px;
+      font-size: 0.72rem;
+      flex-shrink: 0;
+    }
+  }
+
+  .ft-single {
+    display: flex;
+    justify-content: center;
+
+    .ft-node {
+      min-width: 150px;
+      max-width: 210px;
+    }
+  }
+
+  /* Сходящаяся пунктирная вилка (Крин / Вивесна -> ? -> Ваксиллус) */
+  .ft-converge-connector {
+    width: 100%;
+    height: 64px;
+    margin-top: 6px;
+    position: relative;
+
+    svg {
+      width: 100%;
+      height: 100%;
+      display: block;
+      overflow: visible;
+
+      path {
+        fill: none;
+        stroke: var(--manor-red-soft);
+        stroke-width: 2;
+        stroke-dasharray: 5 4;
+        vector-effect: non-scaling-stroke;
+      }
+    }
+
+    .ft-question-badge {
+      top: 34px;
+      left: 50%;
+      transform: translate(-50%, -50%);
+    }
+  }
+
+  .ft-unlinked {
+    max-width: 440px;
+    margin: 2.25rem auto 0 auto;
+    padding: 0.9rem 1rem 1.1rem 1rem;
+    border: 1.5px dashed var(--manor-red-soft);
+    border-radius: 12px;
+    background: rgba(108, 20, 23, 0.04);
+  }
+
+  .ft-unlinked-label {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.45rem;
+    margin-bottom: 0.85rem;
+    font-family: var(--headerFont);
+    font-size: 0.78rem;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--manor-red);
+    opacity: 0.9;
+  }
+
+  .ft-legend {
+    margin-top: 2.25rem;
+    padding-top: 0.85rem;
+    border-top: 1px solid var(--lightgray);
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.75rem 1.5rem;
+    font-size: 0.8rem;
+    color: var(--darkgray);
+    opacity: 0.85;
+
+    > span {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+    }
+  }
+
+  .ft-legend-dot {
+    display: inline-block;
+    width: 18px;
+    height: 0;
+
+    &.solid {
+      border-top: 2px solid var(--manor-gold-soft);
+    }
+
+    &.dashed {
+      border-top: 2px dashed var(--manor-red-soft);
+    }
+
+    &.mystery {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      border: 1.5px dashed var(--gray);
+    }
+  }
+}
+
+:root[saved-theme="dark"] .family-tree-page {
+  .ft-flourish {
+    filter: invert(0.82) sepia(0.5) saturate(1.4) hue-rotate(4deg) brightness(0.95);
+    opacity: 0.9;
+  }
+}
+
+@media all and (max-width: 800px) {
+  .family-tree-page {
+    .ft-wrapper {
+      margin-top: 1rem;
+    }
+
+    .ft-split-connector {
+      display: block;
+      height: 26px;
+      position: relative;
+
+      svg {
+        display: none;
+      }
+
+      /* Шаг от колец Дариуса+Иланы (50%) к левой магистрали (12px) */
+      &::before {
+        content: "";
+        position: absolute;
+        top: 0;
+        left: 18px;
+        width: calc(50% - 18px);
+        height: 14px;
+        border-right: 2px solid var(--manor-gold-soft);
+        border-bottom: 2px solid var(--manor-gold-soft);
+        border-bottom-right-radius: 6px;
+        box-sizing: border-box;
+      }
+
+      &::after {
+        content: "";
+        position: absolute;
+        top: 12px;
+        left: 12px;
+        width: 8px;
+        height: 14px;
+        border-left: 2px solid var(--manor-gold-soft);
+        border-top: 2px solid var(--manor-gold-soft);
+        border-top-left-radius: 6px;
+        box-sizing: border-box;
+      }
+    }
+
+    .ft-branches {
+      grid-template-columns: 1fr;
+      gap: 1.25rem;
+      margin-top: 0;
+      padding-left: 28px;
+      position: relative;
+    }
+
+    .ft-branch {
+      position: relative;
+      padding: 0.85rem 0.5rem 1rem 0.5rem;
+      background: rgba(175, 128, 39, 0.04);
+      border: 1px solid var(--manor-gold-soft);
+      border-radius: 10px;
+
+      /* Линия-ствол к первому ребёнку (Элсиет) и дальше ко второму */
+      &:first-child::before {
+        content: "";
+        position: absolute;
+        top: 0;
+        left: -17px;
+        width: 0;
+        height: calc(100% + 1.25rem + 2px);
+        border-left: 2px solid var(--manor-gold-soft);
+      }
+
+      &:first-child::after {
+        content: "";
+        position: absolute;
+        top: 24px;
+        left: -17px;
+        width: 17px;
+        height: 0;
+        border-top: 2px solid var(--manor-gold-soft);
+      }
+
+      /* Колено-поворот ко второму ребёнку (Крин) */
+      &:last-child::before {
+        content: "";
+        position: absolute;
+        top: -2px;
+        left: -17px;
+        width: 17px;
+        height: 26px;
+        border-left: 2px solid var(--manor-gold-soft);
+        border-bottom: 2px solid var(--manor-gold-soft);
+        border-bottom-left-radius: 8px;
+        box-sizing: border-box;
+      }
+    }
+
+    .ft-branch-label {
+      display: block;
+    }
+
+    .ft-couple {
+      grid-template-columns: minmax(0, 1fr) 36px minmax(0, 1fr);
+
+      &::after {
+        left: calc((100% - 36px) / 4);
+        right: calc((100% - 36px) / 4);
+      }
+    }
+
+    .ft-name {
+      font-size: 0.86rem;
+    }
+
+    .ft-role {
+      font-size: 0.7rem;
+    }
+
+    .ft-flourish {
+      height: 20px;
+    }
+
+    .ft-drop-connector {
+      height: 40px;
+    }
+
+    .ft-unlinked {
+      margin-top: 1.75rem;
+      padding: 0.85rem 0.5rem 1rem 0.5rem;
+    }
+
+    .ft-unlinked-label {
+      font-size: 0.72rem;
+    }
+  }
+}

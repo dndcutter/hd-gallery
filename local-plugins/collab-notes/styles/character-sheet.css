@@ -1,0 +1,180 @@
+/* Character Sheet Note Layout */
+.hd-sheet-host {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 1rem 1.25rem 2.25rem 1.25rem;
+  overflow-y: visible;
+  -webkit-overflow-scrolling: touch;
+}
+
+.hd-notes-app.is-fullscreen .hd-sheet-host {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.hd-sheet-surface {
+  display: flex;
+  flex-direction: column;
+  gap: 1.35rem;
+  max-width: 980px;
+  margin: 0 auto;
+}
+
+.hd-sheet-top-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.85rem 1.35rem;
+  padding: 0.9rem 1rem 1rem 1rem;
+  border-radius: 10px;
+  border: 1px solid var(--hd-notes-border);
+  background: rgba(175, 128, 39, 0.06);
+}
+
+.hd-notes-app[data-notes-theme="dark"] .hd-sheet-top-grid {
+  background: rgba(0, 0, 0, 0.22);
+}
+
+.hd-sheet-inline-field {
+  display: flex;
+  align-items: baseline;
+  gap: 0.55rem;
+  min-width: 0;
+}
+
+.hd-sheet-inline-label {
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: var(--dark);
+  opacity: 0.85;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.hd-sheet-inline-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+  border: none;
+  border-bottom: 1.5px solid var(--hd-notes-border);
+  border-radius: 0;
+  background: transparent;
+  color: var(--darkgray);
+  font-family: inherit;
+  font-size: 0.92rem;
+  font-weight: 600;
+  padding: 0.14rem 0.25rem;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.hd-sheet-inline-input:focus {
+  outline: none;
+  border-bottom-color: var(--hd-notes-gold);
+  background: rgba(175, 128, 39, 0.08);
+}
+
+.hd-sheet-inline-input[readonly] {
+  cursor: default;
+}
+
+.hd-sheet-inline-input[readonly]:focus {
+  background: transparent;
+  border-bottom-color: var(--hd-notes-border);
+}
+
+.hd-sheet-traits-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.05rem 1.45rem;
+  align-items: stretch;
+}
+
+.hd-sheet-col {
+  display: flex;
+  flex-direction: column;
+  gap: 0.95rem;
+  min-width: 0;
+}
+
+.hd-sheet-block {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  min-width: 0;
+}
+
+.hd-sheet-block-head {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding-bottom: 0.28rem;
+  border-bottom: 1.5px solid var(--hd-notes-border);
+}
+
+.hd-sheet-block-icon,
+.hd-sheet-block-quill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--hd-notes-gold);
+  flex-shrink: 0;
+}
+
+.hd-sheet-block-quill {
+  margin-left: auto;
+  opacity: 0.85;
+}
+
+.hd-sheet-block-icon svg,
+.hd-sheet-block-quill svg {
+  width: 15px;
+  height: 15px;
+  stroke: currentColor;
+  fill: none;
+}
+
+.hd-sheet-block-title {
+  font-size: 0.78rem;
+  font-weight: 800;
+  letter-spacing: 0.045em;
+  color: var(--dark);
+  text-transform: uppercase;
+}
+
+.hd-sheet-editor,
+.hd-notes-app.is-fullscreen .hd-sheet-editor,
+.hd-notes-app:not(.is-fullscreen) .hd-sheet-editor {
+  box-sizing: border-box;
+  width: 100%;
+  flex: 0 0 auto;
+  padding: 0.45rem 0.6rem;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--hd-notes-border) 55%, transparent);
+  background: rgba(175, 128, 39, 0.04);
+  overflow-y: visible;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.hd-notes-app[data-notes-theme="dark"] .hd-sheet-editor {
+  background: rgba(0, 0, 0, 0.18);
+}
+
+.hd-notes-app[data-view-mode="edit"] .hd-sheet-editor:focus-within {
+  border-color: var(--hd-notes-gold);
+  background: rgba(175, 128, 39, 0.08);
+}
+
+.hd-sheet-editor .ProseMirror {
+  min-height: 68px;
+  font-size: 0.94rem;
+  line-height: 1.55;
+}
+
+.hd-sheet-editor--bio .ProseMirror {
+  min-height: 165px;
+}
+
+.hd-sheet-bio {
+  width: 100%;
+}
+
