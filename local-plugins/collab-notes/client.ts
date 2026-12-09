@@ -46,7 +46,7 @@ import {
 import { FirebaseYjsProvider, PeerPresence, SyncStatus } from "./firebase-yjs"
 import { deleteCachedDoc } from "./doc-cache"
 import { CharacterSheetController } from "./character-sheet"
-import { exportMasterBackupZip, exportPersonalBackupZip } from "./backup-export"
+import { exportMasterBackupZip } from "./backup-export"
 import { ObsidianCallout } from "./callout-extension"
 import {
   BACKUP_ICON_SVG,
@@ -1040,46 +1040,6 @@ class CollabNotesController {
 
       this.sidebarHeadActionsEl.append(newDocBtn, newCanvasBtn)
     }
-
-    const exportBtn = document.createElement("button")
-    exportBtn.type = "button"
-    exportBtn.className = "hd-notes-storage-btn hd-notes-backup-btn"
-    exportBtn.innerHTML = `${BACKUP_ICON_SVG}<span>ZIP</span>`
-    exportBtn.title = "Скачать ZIP-архив заметок этой папки в Markdown (.md) и Excalidraw"
-    exportBtn.addEventListener("click", async () => {
-      if (!this.db || !this.currentUser) return
-      const uid = this.viewingUid || this.currentUser.uid
-      const player = this.players.find((p) => p.uid === uid)
-      const playerName =
-        uid === this.currentUser.uid
-          ? getDisplayName(this.currentUser, this.nicknames, this.isMaster)
-          : player?.displayName || uid
-      exportBtn.disabled = true
-      const labelSpan = exportBtn.querySelector("span")
-      if (labelSpan) labelSpan.textContent = "..."
-      try {
-        const res = await exportPersonalBackupZip({
-          db: this.db,
-          uid,
-          playerName,
-        })
-        if (labelSpan) labelSpan.textContent = "Готово"
-        exportBtn.title = `Скачано: ${res.notesCount} заметок, ${res.boardsCount} досок, ${res.assetsCount} изобр.`
-        window.setTimeout(() => {
-          if (labelSpan) labelSpan.textContent = "ZIP"
-          exportBtn.title = "Скачать ZIP-архив заметок этой папки в Markdown (.md) и Excalidraw"
-        }, 2500)
-      } catch (err) {
-        this.setStatus("error", formatFirebaseError(err))
-        if (labelSpan) labelSpan.textContent = "Ошибка"
-        window.setTimeout(() => {
-          if (labelSpan) labelSpan.textContent = "ZIP"
-        }, 2500)
-      } finally {
-        exportBtn.disabled = false
-      }
-    })
-    this.sidebarHeadActionsEl.appendChild(exportBtn)
   }
 
   private subscribePlayersDirectory(): void {
