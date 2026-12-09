@@ -1,4 +1,4 @@
-import "@excalidraw/excalidraw/index.css"
+import "./styles.css"
 
 import { initializeApp, getApps, FirebaseApp } from "firebase/app"
 import {
@@ -49,7 +49,7 @@ import {
 } from "./notes-config"
 import { FirebaseYjsProvider, PeerPresence, SyncStatus } from "./firebase-yjs"
 import { deleteCachedDoc } from "./doc-cache"
-import { ExcalidrawBoardController } from "./excalidraw-board"
+import type { ExcalidrawBoardController, ExcalidrawBoardOptions } from "./excalidraw-board"
 import { CharacterSheetController } from "./character-sheet"
 import { exportMasterBackupZip, exportPersonalBackupZip } from "./backup-export"
 import { CALLOUT_PRESETS, CalloutFold, ObsidianCallout } from "./callout-extension"
@@ -472,6 +472,69 @@ function loadSiteLinkTargets(): Promise<SiteLinkTarget[]> {
 let cachedApp: FirebaseApp | null = null
 let cachedAuth: Auth | null = null
 let cachedDb: Database | null = null
+
+type ExcalidrawFactory = (opts: ExcalidrawBoardOptions) => ExcalidrawBoardController
+let excalidrawLoadPromise: Promise<ExcalidrawFactory> | null = null
+
+function ensureExcalidrawLoaded(): Promise<ExcalidrawFactory> {
+  const w = window as unknown as {
+    quartzStaticUrl?: string
+    __hdCollabBundleVersion?: string
+    __hdCreateExcalidrawBoard?: ExcalidrawFactory
+    EXCALIDRAW_ASSET_PATH?: string
+  }
+  const staticUrl = String(w.quartzStaticUrl || "/static/").replace(/\/?$/, "/")
+  w.EXCALIDRAW_ASSET_PATH = `${staticUrl}excalidraw/`
+  const ver = w.__hdCollabBundleVersion ? `?v=${encodeURIComponent(w.__hdCollabBundleVersion)}` : ""
+
+  const cssPromise = new Promise<void>((resolve) => {
+    const existing = document.querySelector('link[data-hd-excalidraw-css="true"]')
+    if (existing) {
+      existing.setAttribute("data-persist", "true")
+      resolve()
+      return
+    }
+    const link = document.createElement("link")
+    link.rel = "stylesheet"
+    link.href = `${staticUrl}collab-excalidraw.css${ver}`
+    link.dataset.hdExcalidrawCss = "true"
+    link.setAttribute("data-persist", "true")
+    link.onload = () => resolve()
+    link.onerror = () => resolve()
+    document.head.appendChild(link)
+  })
+
+  if (typeof w.__hdCreateExcalidrawBoard === "function") {
+    return cssPromise.then(() => w.__hdCreateExcalidrawBoard!)
+  }
+  if (excalidrawLoadPromise) {
+    return Promise.all([cssPromise, excalidrawLoadPromise]).then(([, fn]) => fn)
+  }
+
+  const jsPromise = new Promise<ExcalidrawFactory>((resolve, reject) => {
+    const script = document.createElement("script")
+    script.src = `${staticUrl}collab-excalidraw.js${ver}`
+    script.async = true
+    script.setAttribute("data-persist", "true")
+    script.onload = () => {
+      if (typeof w.__hdCreateExcalidrawBoard === "function") {
+        resolve(w.__hdCreateExcalidrawBoard)
+      } else {
+        reject(new Error("Модуль Excalidraw загружен некорректно."))
+      }
+    }
+    script.onerror = () => reject(new Error("Не удалось загрузить модуль Excalidraw."))
+    document.head.appendChild(script)
+  })
+
+  excalidrawLoadPromise = Promise.all([cssPromise, jsPromise])
+    .then(([, fn]) => fn)
+    .catch((err) => {
+      excalidrawLoadPromise = null
+      throw err
+    })
+  return excalidrawLoadPromise
+}
 
 function getFirebaseServices(): { app: FirebaseApp; auth: Auth; db: Database } {
   if (!cachedApp) {
@@ -2718,21 +2781,17 @@ class CollabNotesController {
       }
       const canvasHost = document.createElement("div")
       canvasHost.className = "hd-canvas-host"
+      const loadingNote = document.createElement("div")
+      loadingNote.className = "hd-notes-gate"
+      const loadingP = document.createElement("p")
+      loadingP.textContent = "Загрузка доски Excalidraw..."
+      loadingNote.appendChild(loadingP)
+      canvasHost.appendChild(loadingNote)
       this.editorColEl.appendChild(canvasHost)
-
-      const board = new ExcalidrawBoardController({
-        container: canvasHost,
-        ydoc,
-        provider,
-        readOnly: effectiveReadOnly,
-        title: cfg.title,
-        enableAwareness: cfg.enableAwareness,
-        theme: this.notesTheme,
-      })
 
       this.session = {
         editor: null,
-        board,
+        board: null,
         sheet: null,
         provider,
         ydoc,
@@ -2741,6 +2800,35 @@ class CollabNotesController {
         kind: "canvas",
       }
       this.updateViewModeUi()
+
+      void ensureExcalidrawLoaded()
+        .then((createBoard) => {
+          if (this.destroyed || this.session.ydoc !== ydoc || this.session.provider !== provider) {
+            return
+          }
+          const board = createBoard({
+            container: canvasHost,
+            ydoc,
+            provider,
+            readOnly: this.isEffectiveReadOnly(),
+            title: cfg.title,
+            enableAwareness: cfg.enableAwareness,
+            theme: this.notesTheme,
+          })
+          this.session.board = board
+          this.updateViewModeUi()
+        })
+        .catch(() => {
+          if (this.destroyed || this.session.ydoc !== ydoc) return
+          canvasHost.innerHTML = ""
+          const errGate = document.createElement("div")
+          errGate.className = "hd-notes-gate"
+          const errP = document.createElement("p")
+          errP.style.color = "var(--manor-red)"
+          errP.textContent = "Не удалось загрузить модуль Excalidraw."
+          errGate.appendChild(errP)
+          canvasHost.appendChild(errGate)
+        })
       return
     }
 

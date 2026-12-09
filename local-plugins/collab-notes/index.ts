@@ -6,14 +6,32 @@ import { write } from "../../quartz/plugins/emitters/helpers"
 import { FilePath, FullSlug, joinSegments } from "../../quartz/util/path"
 
 const pluginDir = path.resolve(process.cwd(), "local-plugins", "collab-notes")
-const stylesCSS = fs.readFileSync(path.join(pluginDir, "styles.css"), "utf8")
 const buildVersion = Date.now().toString(36)
+
+function getLatestSourceMtimeMs(dirPath: string): number {
+  let latest = 0
+  if (!fs.existsSync(dirPath)) return latest
+  const entries = fs.readdirSync(dirPath, { withFileTypes: true })
+  for (const entry of entries) {
+    if (entry.name.startsWith(".")) continue
+    const full = path.join(dirPath, entry.name)
+    if (entry.isDirectory()) {
+      const nested = getLatestSourceMtimeMs(full)
+      if (nested > latest) latest = nested
+    } else if (entry.isFile() && /\.(ts|tsx|css)$/i.test(entry.name)) {
+      const mtime = fs.statSync(full).mtimeMs
+      if (mtime > latest) latest = mtime
+    }
+  }
+  return latest
+}
 
 const collabNotesLoaderScript = `
 (function () {
   if (typeof window === "undefined" || typeof document === "undefined") return;
 
   const BUNDLE_VERSION = "${buildVersion}";
+  window.__hdCollabBundleVersion = BUNDLE_VERSION;
   let loadPromise = null;
   let activeCleanup = null;
 
@@ -218,11 +236,12 @@ export const CollabNotes: QuartzTransformerPlugin = () => {
   return {
     name: "CollabNotes",
     externalResources() {
+      const bookmarkCSS = fs.readFileSync(path.join(pluginDir, "bookmark.css"), "utf8")
       return {
         css: [
           {
             inline: true,
-            content: stylesCSS,
+            content: bookmarkCSS,
           },
         ],
         js: [
@@ -237,41 +256,48 @@ export const CollabNotes: QuartzTransformerPlugin = () => {
   }
 }
 
+async function bundleEntry(entryFile: string, outBaseName: string): Promise<{ js: string; css: string }> {
+  const entryPoint = path.join(pluginDir, entryFile)
+  const virtualOutDir = path.join(pluginDir, `.esbuild-out-${outBaseName}`)
+  const result = await esbuild({
+    entryPoints: [entryPoint],
+    outdir: virtualOutDir,
+    bundle: true,
+    write: false,
+    minify: true,
+    format: "iife",
+    platform: "browser",
+    target: ["es2020"],
+    conditions: ["production", "browser", "module", "import"],
+    define: {
+      "process.env.NODE_ENV": '"production"',
+    },
+    loader: {
+      ".woff2": "dataurl",
+      ".woff": "dataurl",
+      ".ttf": "dataurl",
+      ".svg": "dataurl",
+      ".png": "dataurl",
+    },
+    logLevel: "silent",
+  })
+
+  const jsOutput = result.outputFiles?.find((f) => f.path.endsWith(".js"))?.text
+  if (!jsOutput) {
+    throw new Error(`CollabNotesEmitter failed to bundle ${entryFile}`)
+  }
+  const cssOutput = result.outputFiles?.find((f) => f.path.endsWith(".css"))?.text ?? ""
+  return { js: jsOutput, css: cssOutput }
+}
+
 export const CollabNotesEmitter: QuartzEmitterPlugin = () => {
   const bundleClient = async (
     ctx: Parameters<QuartzEmitterPlugin>[0] extends never ? never : any,
   ): Promise<FilePath[]> => {
-    const entryPoint = path.join(pluginDir, "client.ts")
-    const virtualOutDir = path.join(pluginDir, ".esbuild-out")
-    const result = await esbuild({
-      entryPoints: [entryPoint],
-      outdir: virtualOutDir,
-      bundle: true,
-      write: false,
-      minify: true,
-      format: "iife",
-      platform: "browser",
-      target: ["es2020"],
-      conditions: ["production", "browser", "module", "import"],
-      define: {
-        "process.env.NODE_ENV": '"production"',
-      },
-      loader: {
-        ".woff2": "dataurl",
-        ".woff": "dataurl",
-        ".ttf": "dataurl",
-        ".svg": "dataurl",
-        ".png": "dataurl",
-      },
-      logLevel: "silent",
-    })
-
-    const jsOutput = result.outputFiles?.find((f) => f.path.endsWith(".js"))?.text
-    if (!jsOutput) {
-      throw new Error("CollabNotesEmitter failed to bundle client.ts")
-    }
-
-    const cssOutput = result.outputFiles?.find((f) => f.path.endsWith(".css"))?.text ?? ""
+    const [notesBundle, excalidrawBundle] = await Promise.all([
+      bundleEntry("client.ts", "notes"),
+      bundleEntry("excalidraw-entry.ts", "excalidraw"),
+    ])
 
     const emitted: FilePath[] = []
     emitted.push(
@@ -279,15 +305,25 @@ export const CollabNotesEmitter: QuartzEmitterPlugin = () => {
         ctx,
         slug: "static/collab-notes" as FullSlug,
         ext: ".js",
-        content: jsOutput,
+        content: notesBundle.js,
       }),
-    )
-    emitted.push(
       await write({
         ctx,
         slug: "static/collab-notes" as FullSlug,
         ext: ".css",
-        content: cssOutput,
+        content: notesBundle.css,
+      }),
+      await write({
+        ctx,
+        slug: "static/collab-excalidraw" as FullSlug,
+        ext: ".js",
+        content: excalidrawBundle.js,
+      }),
+      await write({
+        ctx,
+        slug: "static/collab-excalidraw" as FullSlug,
+        ext: ".css",
+        content: excalidrawBundle.css,
       }),
     )
 
@@ -313,11 +349,21 @@ export const CollabNotesEmitter: QuartzEmitterPlugin = () => {
     name: "CollabNotesEmitter",
     emit: (ctx) => bundleClient(ctx),
     partialEmit: async (ctx) => {
-      const target = joinSegments(ctx.argv.output, "static/collab-notes.js")
-      if (fs.existsSync(target)) {
-        return []
+      const targets = [
+        joinSegments(ctx.argv.output, "static/collab-notes.js"),
+        joinSegments(ctx.argv.output, "static/collab-notes.css"),
+        joinSegments(ctx.argv.output, "static/collab-excalidraw.js"),
+        joinSegments(ctx.argv.output, "static/collab-excalidraw.css"),
+      ]
+      if (targets.some((t) => !fs.existsSync(t))) {
+        return bundleClient(ctx)
       }
-      return bundleClient(ctx)
+      const oldestTargetMtime = Math.min(...targets.map((t) => fs.statSync(t).mtimeMs))
+      const latestSourceMtime = getLatestSourceMtimeMs(pluginDir)
+      if (latestSourceMtime > oldestTargetMtime) {
+        return bundleClient(ctx)
+      }
+      return []
     },
   }
 }

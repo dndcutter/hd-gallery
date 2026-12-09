@@ -1,6 +1,6 @@
 import React from "react"
 import { createRoot, Root } from "react-dom/client"
-import * as Y from "yjs"
+import type * as Y from "yjs"
 import {
   CaptureUpdateAction,
   Excalidraw,
@@ -18,7 +18,60 @@ import type {
   SocketId,
 } from "@excalidraw/excalidraw/types"
 
-import { FirebaseYjsProvider } from "./firebase-yjs"
+import type { FirebaseYjsProvider } from "./firebase-yjs"
+
+const LOCAL_PUSH_THROTTLE_MS = 160
+const EXCALIDRAW_COMPRESS_THRESHOLD_CHARS = 350_000
+const EXCALIDRAW_MAX_FILE_DATAURL_CHARS = 1_500_000
+
+async function compressExcalidrawImage(fileData: BinaryFileData): Promise<BinaryFileData | null> {
+  if (typeof fileData.dataURL !== "string") return null
+  return new Promise((resolve) => {
+    const img = new window.Image()
+    img.onload = () => {
+      try {
+        const encode = (maxDim: number, quality: number, mime: "image/webp" | "image/jpeg"): string => {
+          let w = img.naturalWidth || 800
+          let h = img.naturalHeight || 600
+          if (w > maxDim || h > maxDim) {
+            const scale = Math.min(maxDim / w, maxDim / h)
+            w = Math.max(1, Math.round(w * scale))
+            h = Math.max(1, Math.round(h * scale))
+          }
+          const canvas = document.createElement("canvas")
+          canvas.width = w
+          canvas.height = h
+          const ctx = canvas.getContext("2d")
+          if (!ctx) throw new Error("Canvas 2D context unavailable")
+          ctx.drawImage(img, 0, 0, w, h)
+          return canvas.toDataURL(mime, quality)
+        }
+
+        let mime: "image/webp" | "image/jpeg" = "image/webp"
+        let nextUrl = encode(1600, 0.8, mime)
+        if (!nextUrl.startsWith("data:image/webp")) {
+          mime = "image/jpeg"
+          nextUrl = encode(1600, 0.8, mime)
+        }
+        if (nextUrl.length > EXCALIDRAW_MAX_FILE_DATAURL_CHARS) {
+          nextUrl = encode(1100, 0.7, mime)
+        }
+        if (nextUrl.length > EXCALIDRAW_MAX_FILE_DATAURL_CHARS) {
+          resolve(null)
+          return
+        }
+        const cloned = JSON.parse(JSON.stringify(fileData)) as BinaryFileData
+        cloned.dataURL = nextUrl as BinaryFileData["dataURL"]
+        cloned.mimeType = mime as BinaryFileData["mimeType"]
+        resolve(cloned)
+      } catch {
+        resolve(null)
+      }
+    }
+    img.onerror = () => resolve(null)
+    img.src = fileData.dataURL
+  })
+}
 
 export interface ExcalidrawBoardOptions {
   container: HTMLElement
@@ -68,6 +121,12 @@ export class ExcalidrawBoardController {
   private renderFn: ((theme: (typeof THEME)[keyof typeof THEME]) => void) | null = null
   private isApplyingRemote = false
   private pointerThrottleTimer: number | null = null
+  private pushThrottleTimer: number | null = null
+  private pendingLocalPush: {
+    elements: readonly OrderedExcalidrawElement[]
+    files: BinaryFiles
+  } | null = null
+  private fileCompressionInFlight = new Set<string>()
   private pruneFilesTimer: number | null = null
   private pendingPointer: {
     x: number
@@ -169,7 +228,7 @@ export class ExcalidrawBoardController {
           },
           onChange: (elements: readonly OrderedExcalidrawElement[], appState: AppState, files: BinaryFiles) => {
             if (this.destroyed || this.readOnly || this.isApplyingRemote) return
-            this.pushLocalChanges(elements, files)
+            this.scheduleLocalPush(elements, files)
             if (this.enableAwareness) {
               const selected = appState.selectedElementIds || {}
               const selectedKey = Object.keys(selected)
@@ -242,6 +301,29 @@ export class ExcalidrawBoardController {
     }
   }
 
+  private scheduleLocalPush(
+    elements: readonly OrderedExcalidrawElement[],
+    files: BinaryFiles,
+  ): void {
+    this.pendingLocalPush = { elements, files }
+    if (this.pushThrottleTimer !== null) return
+    this.pushThrottleTimer = window.setTimeout(() => {
+      this.pushThrottleTimer = null
+      this.flushLocalChanges()
+    }, LOCAL_PUSH_THROTTLE_MS)
+  }
+
+  private flushLocalChanges(): void {
+    if (this.pushThrottleTimer !== null) {
+      window.clearTimeout(this.pushThrottleTimer)
+      this.pushThrottleTimer = null
+    }
+    const pending = this.pendingLocalPush
+    this.pendingLocalPush = null
+    if (!pending) return
+    this.pushLocalChanges(pending.elements, pending.files)
+  }
+
   private pushLocalChanges(
     elements: readonly OrderedExcalidrawElement[],
     files: BinaryFiles,
@@ -257,9 +339,40 @@ export class ExcalidrawBoardController {
     const newFiles: BinaryFileData[] = []
     if (files) {
       for (const [fileId, fileData] of Object.entries(files)) {
-        if (fileData && !this.yFiles.has(fileId)) {
-          newFiles.push(fileData)
+        if (!fileData || this.yFiles.has(fileId)) continue
+        const dataUrl = typeof fileData.dataURL === "string" ? fileData.dataURL : ""
+        if (
+          dataUrl.length > EXCALIDRAW_COMPRESS_THRESHOLD_CHARS &&
+          /^data:image\/(png|jpeg|jpg|webp);base64,/i.test(dataUrl)
+        ) {
+          if (!this.fileCompressionInFlight.has(fileId)) {
+            this.fileCompressionInFlight.add(fileId)
+            void compressExcalidrawImage(fileData)
+              .then((compressed) => {
+                if (this.destroyed || this.readOnly || this.yFiles.has(fileId)) return
+                if (!compressed) {
+                  console.warn(
+                    `[Excalidraw] Skipping oversized image ${fileId} (> ${EXCALIDRAW_MAX_FILE_DATAURL_CHARS} chars)`,
+                  )
+                  return
+                }
+                this.ydoc.transact(() => {
+                  this.yFiles.set(fileId, compressed)
+                }, "local-excalidraw")
+              })
+              .finally(() => {
+                this.fileCompressionInFlight.delete(fileId)
+              })
+          }
+          continue
         }
+        if (dataUrl.length > EXCALIDRAW_MAX_FILE_DATAURL_CHARS) {
+          console.warn(
+            `[Excalidraw] Skipping oversized asset ${fileId} (${dataUrl.length} chars > limit)`,
+          )
+          continue
+        }
+        newFiles.push(fileData)
       }
     }
 
@@ -341,10 +454,23 @@ export class ExcalidrawBoardController {
         remoteList.push(el)
       }
     })
-    if (remoteList.length === 0) return
+    const localElements = this.api.getSceneElementsIncludingDeleted()
+    if (remoteList.length === 0) {
+      if (!localElements.some((el) => !el.isDeleted)) return
+      this.lastSyncedSigs.clear()
+      this.isApplyingRemote = true
+      try {
+        this.api.updateScene({
+          elements: [],
+          captureUpdate: CaptureUpdateAction.NEVER,
+        })
+      } finally {
+        this.isApplyingRemote = false
+      }
+      return
+    }
 
     remoteList.sort(compareFractionalIndex)
-    const localElements = this.api.getSceneElementsIncludingDeleted()
     const reconciled = reconcileElements(
       localElements,
       remoteList as unknown as readonly RemoteExcalidrawElement[],
@@ -374,6 +500,14 @@ export class ExcalidrawBoardController {
       }
       if (!s.user?.name) return
       const color = s.user.color || "#8a6a00"
+      let selectedElementIds: Readonly<Record<string, true>> | undefined
+      if (s.selectedElementIds) {
+        const normalized: Record<string, true> = {}
+        for (const [elId, isSelected] of Object.entries(s.selectedElementIds)) {
+          if (isSelected) normalized[elId] = true
+        }
+        selectedElementIds = normalized
+      }
       collaborators.set(String(clientId) as SocketId, {
         username: s.user.name,
         id: s.user.uid || String(clientId),
@@ -386,7 +520,7 @@ export class ExcalidrawBoardController {
             }
           : undefined,
         button: s.excalidrawPointer?.button || "up",
-        selectedElementIds: s.selectedElementIds,
+        selectedElementIds,
       })
     })
     this.api.updateScene({ collaborators })
@@ -394,6 +528,12 @@ export class ExcalidrawBoardController {
 
   public destroy(): void {
     if (this.destroyed) return
+    if (this.pendingLocalPush && !this.readOnly) {
+      this.flushLocalChanges()
+    } else if (this.pushThrottleTimer !== null) {
+      window.clearTimeout(this.pushThrottleTimer)
+      this.pushThrottleTimer = null
+    }
     this.destroyed = true
 
     if (this.pointerThrottleTimer !== null) {
