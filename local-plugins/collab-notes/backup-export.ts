@@ -47,9 +47,7 @@ function toDosTimeDate(date: Date): { dosTime: number; dosDate: number } {
     ((date.getMinutes() & 0x3f) << 5) |
     ((date.getSeconds() >> 1) & 0x1f)
   const dosDate =
-    (((year - 1980) & 0x7f) << 9) |
-    (((date.getMonth() + 1) & 0x0f) << 5) |
-    (date.getDate() & 0x1f)
+    (((year - 1980) & 0x7f) << 9) | (((date.getMonth() + 1) & 0x0f) << 5) | (date.getDate() & 0x1f)
   return { dosTime, dosDate }
 }
 
@@ -419,20 +417,17 @@ export function renderXmlFragmentBlocks(
   const blocks: string[] = []
   for (const node of nodes) {
     if (node instanceof Y.XmlElement) {
-      const rendered = renderXmlElementBlock(
-        node,
-        listDepth,
-        basePrefix,
-        assetRelativeRoot,
-        assets,
-      )
+      const rendered = renderXmlElementBlock(node, listDepth, basePrefix, assetRelativeRoot, assets)
       blocks.push(rendered)
     } else if (node instanceof Y.XmlText) {
       const inline = renderXmlTextInline(node, basePrefix, assetRelativeRoot, assets)
       if (inline.trim()) blocks.push(inline)
     }
   }
-  return blocks.join("\n\n").replace(/\n{3,}/g, "\n\n").trim()
+  return blocks
+    .join("\n\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim()
 }
 
 export function yDocToMarkdown(
@@ -443,13 +438,7 @@ export function yDocToMarkdown(
   assets: ExportAssetCollector,
 ): string {
   const fragment = ydoc.getXmlFragment("default")
-  const body = renderXmlFragmentBlocks(
-    fragment.toArray(),
-    0,
-    basePrefix,
-    assetRelativeRoot,
-    assets,
-  )
+  const body = renderXmlFragmentBlocks(fragment.toArray(), 0, basePrefix, assetRelativeRoot, assets)
   return body ? `# ${title}\n\n${body}\n` : `# ${title}\n`
 }
 
@@ -496,7 +485,9 @@ function exportCanvasEntries(
   assets: ExportAssetCollector,
 ): { files: ZipEntryInput[] } {
   const yElements = ydoc.getMap<Record<string, unknown>>("excalidrawElements")
-  const yFiles = ydoc.getMap<{ mimeType?: string; dataURL?: string; id?: string }>("excalidrawFiles")
+  const yFiles = ydoc.getMap<{ mimeType?: string; dataURL?: string; id?: string }>(
+    "excalidrawFiles",
+  )
 
   const elements: Array<Record<string, unknown>> = []
   yElements.forEach((el) => {
@@ -538,7 +529,11 @@ function exportCanvasEntries(
     .filter((el) => el.type === "text" && typeof el.text === "string" && el.text.trim().length > 0)
     .map((el) => `- ${String(el.text).trim().replace(/\n+/g, " ")}`)
 
-  const mdLines = [`# ${title} (доска Excalidraw)`, "", `Исходный файл доски: [${fileStem}.excalidraw](./${encodeURIComponent(`${fileStem}.excalidraw`)})`]
+  const mdLines = [
+    `# ${title} (доска Excalidraw)`,
+    "",
+    `Исходный файл доски: [${fileStem}.excalidraw](./${encodeURIComponent(`${fileStem}.excalidraw`)})`,
+  ]
   if (texts.length > 0) {
     mdLines.push("", "## Текст с доски", "", ...texts)
   }
@@ -730,10 +725,7 @@ export async function exportMasterBackupZip(opts: {
         email?: string
       }
       const nick =
-        nicknames[emailToRtdbKey(val.email)] ||
-        val.displayName ||
-        val.email ||
-        childSnap.key
+        nicknames[emailToRtdbKey(val.email)] || val.displayName || val.email || childSnap.key
       let folderName = sanitizeSegment(nick, childSnap.key)
       if (usedFolders.has(folderName)) {
         folderName = `${folderName} (${childSnap.key.slice(0, 6)})`

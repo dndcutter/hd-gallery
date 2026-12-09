@@ -1,12 +1,7 @@
 import React from "react"
 import { createRoot, Root } from "react-dom/client"
 import type * as Y from "yjs"
-import {
-  CaptureUpdateAction,
-  Excalidraw,
-  THEME,
-  reconcileElements,
-} from "@excalidraw/excalidraw"
+import { CaptureUpdateAction, Excalidraw, THEME, reconcileElements } from "@excalidraw/excalidraw"
 import type { RemoteExcalidrawElement } from "@excalidraw/excalidraw/data/reconcile"
 import type { OrderedExcalidrawElement } from "@excalidraw/excalidraw/element/types"
 import type {
@@ -30,7 +25,11 @@ async function compressExcalidrawImage(fileData: BinaryFileData): Promise<Binary
     const img = new window.Image()
     img.onload = () => {
       try {
-        const encode = (maxDim: number, quality: number, mime: "image/webp" | "image/jpeg"): string => {
+        const encode = (
+          maxDim: number,
+          quality: number,
+          mime: "image/webp" | "image/jpeg",
+        ): string => {
           let w = img.naturalWidth || 800
           let h = img.naturalHeight || 600
           if (w > maxDim || h > maxDim) {
@@ -86,9 +85,7 @@ export interface ExcalidrawBoardOptions {
 function resolveThemeValue(mode?: "light" | "dark"): (typeof THEME)[keyof typeof THEME] {
   if (mode === "dark") return THEME.DARK
   if (mode === "light") return THEME.LIGHT
-  return document.documentElement.getAttribute("saved-theme") === "dark"
-    ? THEME.DARK
-    : THEME.LIGHT
+  return document.documentElement.getAttribute("saved-theme") === "dark" ? THEME.DARK : THEME.LIGHT
 }
 
 function elementSignature(el: OrderedExcalidrawElement): string {
@@ -151,7 +148,8 @@ export class ExcalidrawBoardController {
     const staticUrl = String(
       (window as unknown as { quartzStaticUrl?: string }).quartzStaticUrl || "/static/",
     ).replace(/\/?$/, "/")
-    ;(window as unknown as { EXCALIDRAW_ASSET_PATH?: string }).EXCALIDRAW_ASSET_PATH = `${staticUrl}excalidraw/`
+    ;(window as unknown as { EXCALIDRAW_ASSET_PATH?: string }).EXCALIDRAW_ASSET_PATH =
+      `${staticUrl}excalidraw/`
 
     this.yElements = this.ydoc.getMap<OrderedExcalidrawElement>("excalidrawElements")
     this.yFiles = this.ydoc.getMap<BinaryFileData>("excalidrawFiles")
@@ -226,7 +224,11 @@ export class ExcalidrawBoardController {
               }
             })
           },
-          onChange: (elements: readonly OrderedExcalidrawElement[], appState: AppState, files: BinaryFiles) => {
+          onChange: (
+            elements: readonly OrderedExcalidrawElement[],
+            appState: AppState,
+            files: BinaryFiles,
+          ) => {
             if (this.destroyed || this.readOnly || this.isApplyingRemote) return
             this.scheduleLocalPush(elements, files)
             if (this.enableAwareness) {
@@ -241,27 +243,28 @@ export class ExcalidrawBoardController {
               }
             }
           },
-          onPointerUpdate: this.enableAwareness && !this.readOnly
-            ? (payload) => {
-                this.pendingPointer = {
-                  x: payload.pointer.x,
-                  y: payload.pointer.y,
-                  button: payload.button,
-                  tool: payload.pointer.tool === "laser" ? "laser" : "pointer",
+          onPointerUpdate:
+            this.enableAwareness && !this.readOnly
+              ? (payload) => {
+                  this.pendingPointer = {
+                    x: payload.pointer.x,
+                    y: payload.pointer.y,
+                    button: payload.button,
+                    tool: payload.pointer.tool === "laser" ? "laser" : "pointer",
+                  }
+                  if (this.pointerThrottleTimer === null) {
+                    this.pointerThrottleTimer = window.setTimeout(() => {
+                      this.pointerThrottleTimer = null
+                      if (!this.destroyed && this.pendingPointer) {
+                        this.provider.awareness.setLocalStateField(
+                          "excalidrawPointer",
+                          this.pendingPointer,
+                        )
+                      }
+                    }, 90)
+                  }
                 }
-                if (this.pointerThrottleTimer === null) {
-                  this.pointerThrottleTimer = window.setTimeout(() => {
-                    this.pointerThrottleTimer = null
-                    if (!this.destroyed && this.pendingPointer) {
-                      this.provider.awareness.setLocalStateField(
-                        "excalidrawPointer",
-                        this.pendingPointer,
-                      )
-                    }
-                  }, 90)
-                }
-              }
-            : undefined,
+              : undefined,
         }),
       )
     }
@@ -495,7 +498,12 @@ export class ExcalidrawBoardController {
       if (clientId === this.ydoc.clientID) return
       const s = state as {
         user?: { name?: string; color?: string; uid?: string }
-        excalidrawPointer?: { x: number; y: number; button?: "up" | "down"; tool?: "pointer" | "laser" }
+        excalidrawPointer?: {
+          x: number
+          y: number
+          button?: "up" | "down"
+          tool?: "pointer" | "laser"
+        }
         selectedElementIds?: Record<string, boolean>
       }
       if (!s.user?.name) return

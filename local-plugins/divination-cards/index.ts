@@ -92,18 +92,18 @@ export function detectMajorMeta(name: string): MajorMeta {
   return MAJOR_KEYS.find((k) => k.match && low.startsWith(k.match)) || DEFAULT_MAJOR_META
 }
 
-function isElement(node: RootContent | undefined): node is Element {
+function isElement(node: Root | RootContent | undefined): node is Element {
   return Boolean(node && node.type === "element")
 }
 
 function hasClass(el: Element, cls: string): boolean {
-  const c = el.properties?.className
+  const c: unknown = el.properties?.className
   if (Array.isArray(c)) return c.some((v) => String(v) === cls)
   if (typeof c === "string") return c.split(/\s+/).includes(cls)
   return false
 }
 
-function isHeadingControlNode(node: RootContent): boolean {
+function isHeadingControlNode(node: Root | RootContent): boolean {
   if (!isElement(node)) return false
   if (node.tagName === "a" && node.properties?.role === "anchor") return true
   return (
@@ -142,11 +142,9 @@ function h(
 
 function buildSigilSvg(meta: MajorMeta): Element {
   if (meta.pathD) {
-    return h(
-      "svg",
-      { xmlns: "http://www.w3.org/2000/svg", viewBox: meta.viewBox },
-      [h("path", { fill: "currentColor", d: meta.pathD })],
-    )
+    return h("svg", { xmlns: "http://www.w3.org/2000/svg", viewBox: meta.viewBox }, [
+      h("path", { fill: "currentColor", d: meta.pathD }),
+    ])
   }
   return h(
     "svg",
@@ -297,7 +295,9 @@ function buildMajorEmblemPill(
 ): Element {
   const nameRowChildren: ElementContent[] = [headingEl]
   if (color) {
-    nameRowChildren.push(h("span", { className: ["major-emblem-color"] }, [{ type: "text", value: `(${color})` }]))
+    nameRowChildren.push(
+      h("span", { className: ["major-emblem-color"] }, [{ type: "text", value: `(${color})` }]),
+    )
   }
 
   const props: Record<string, any> = {
@@ -424,7 +424,9 @@ export function transformDivinationTree(
 
     const list = unwrapListElement(child)
     if (list && currentSub) {
-      const items = list.children.filter((li): li is Element => isElement(li) && li.tagName === "li")
+      const items = list.children.filter(
+        (li): li is Element => isElement(li) && li.tagName === "li",
+      )
       if (items.length === 0) {
         pass1Out.push(child)
         continue
@@ -570,11 +572,7 @@ export function transformDivinationTree(
 
       const resolvedPairs = cardPairs.map(({ majorRaw, minorRaw }) => {
         const fullLower = `${majorRaw}${minorRaw ? " " + minorRaw : ""}`.trim().toLowerCase()
-        if (
-          fullLower === "тайна" ||
-          fullLower === "карта тайны" ||
-          fullLower === "карты тайны"
-        ) {
+        if (fullLower === "тайна" || fullLower === "карта тайны" || fullLower === "карты тайны") {
           return {
             isMystery: true,
             majorRaw: "",
@@ -613,7 +611,9 @@ export function transformDivinationTree(
         if (pair.isMystery) {
           copyLines.push("- Карта тайны")
         } else {
-          copyLines.push(pair.minorName ? `- ${pair.majorName} - ${pair.minorName}` : `- ${pair.majorName}`)
+          copyLines.push(
+            pair.minorName ? `- ${pair.majorName} - ${pair.minorName}` : `- ${pair.majorName}`,
+          )
         }
       }
 
@@ -771,8 +771,8 @@ export const DivinationEmitter: QuartzEmitterPlugin = () => {
 
       const deck =
         ((vfile.data as Record<string, unknown> | undefined)?.hdDivinationDeck as
-          | { major: EmblemEntry[]; minor: EmblemEntry[] }
-          | undefined) || extractDeckFromTree(tree as Root)
+          { major: EmblemEntry[]; minor: EmblemEntry[] } | undefined) ||
+        extractDeckFromTree(tree as Root)
       if (deck.major.length > 0 || deck.minor.length > 0) {
         index.deckSlug = simplifySlug(vfile.data.slug as FullSlug)
         index.major.push(...deck.major)
@@ -823,8 +823,7 @@ export const DivinationEmitter: QuartzEmitterPlugin = () => {
       ]
 
       const shouldRebuildIndex =
-        !fs.existsSync(indexTarget) ||
-        changeEvents.some((ev) => ev.path.endsWith(".md"))
+        !fs.existsSync(indexTarget) || changeEvents.some((ev) => ev.path.endsWith(".md"))
       if (shouldRebuildIndex) {
         emitted.push(await buildIndex(ctx, content))
       }

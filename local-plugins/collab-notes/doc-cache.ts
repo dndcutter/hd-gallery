@@ -119,7 +119,8 @@ export async function loadCachedDoc(docPath: string): Promise<CachedDocRecord | 
         resolve({
           docPath,
           snapshotBytes: normalizeBytes(raw.snapshotBytes),
-          snapshotUpdatedAt: typeof raw.snapshotUpdatedAt === "number" ? raw.snapshotUpdatedAt : null,
+          snapshotUpdatedAt:
+            typeof raw.snapshotUpdatedAt === "number" ? raw.snapshotUpdatedAt : null,
           snapshotRev: typeof raw.snapshotRev === "string" ? raw.snapshotRev : null,
           dirtyUpdate: normalizeBytes(raw.dirtyUpdate),
           lastAccessedAt: typeof raw.lastAccessedAt === "number" ? raw.lastAccessedAt : 0,
@@ -186,7 +187,8 @@ export async function saveCachedDirtyUpdate(
       const store = tx.objectStore(STORE_NAME)
       const getReq = store.get(docPath)
       getReq.onsuccess = () => {
-        const existing = (getReq.result as Partial<CachedDocRecord> | undefined) || createEmptyRecord(docPath)
+        const existing =
+          (getReq.result as Partial<CachedDocRecord> | undefined) || createEmptyRecord(docPath)
         const nextSnapshot = normalizeBytes(existing.snapshotBytes)
         if (!dirtyUpdate && !nextSnapshot) {
           store.delete(docPath)
@@ -195,7 +197,8 @@ export async function saveCachedDirtyUpdate(
         const next: CachedDocRecord = {
           docPath,
           snapshotBytes: nextSnapshot,
-          snapshotUpdatedAt: typeof existing.snapshotUpdatedAt === "number" ? existing.snapshotUpdatedAt : null,
+          snapshotUpdatedAt:
+            typeof existing.snapshotUpdatedAt === "number" ? existing.snapshotUpdatedAt : null,
           snapshotRev: typeof existing.snapshotRev === "string" ? existing.snapshotRev : null,
           dirtyUpdate,
           lastAccessedAt: Date.now(),

@@ -31,11 +31,7 @@ export function closeToolbarPopovers(toolbarEl: HTMLElement | null): void {
   })
 }
 
-function openToolbarPopover(
-  toolbarEl: HTMLElement,
-  trigger: HTMLElement,
-  pop: HTMLElement,
-): void {
+function openToolbarPopover(toolbarEl: HTMLElement, trigger: HTMLElement, pop: HTMLElement): void {
   const wasOpen = pop.classList.contains("is-open")
   closeToolbarPopovers(toolbarEl)
   if (wasOpen) return
@@ -216,7 +212,12 @@ function buildCalloutMenu(opts: {
       item.addEventListener("click", (e) => {
         e.stopPropagation()
         pop.classList.remove("is-open")
-        opts.getActiveEditor()?.chain().focus().setCallout({ type: preset.type, fold: selectedFold }).run()
+        opts
+          .getActiveEditor()
+          ?.chain()
+          .focus()
+          .setCallout({ type: preset.type, fold: selectedFold })
+          .run()
       })
       pop.appendChild(item)
     }

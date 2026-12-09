@@ -73,7 +73,10 @@
   font-size: 0.8rem;
   font-weight: 700;
   cursor: pointer;
-  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease;
 }
 
 .hd-notes-view-toggle:hover {
@@ -115,7 +118,10 @@
   cursor: default;
 }
 
-.hd-notes-app[data-view-mode="read"] .hd-notes-editor-surface .ProseMirror p.is-editor-empty:first-child::before,
+.hd-notes-app[data-view-mode="read"]
+  .hd-notes-editor-surface
+  .ProseMirror
+  p.is-editor-empty:first-child::before,
 .hd-notes-app[data-view-mode="read"] .hd-notes-editor-surface .ProseMirror p.is-empty::before {
   display: none !important;
   content: none !important;
@@ -149,8 +155,19 @@
   cursor: default;
 }
 
-.hd-notes-app[data-view-mode="read"] .hd-notes-editor-surface .ProseMirror ul[data-type="taskList"] li > label,
-.hd-notes-app[data-view-mode="read"] .hd-notes-editor-surface .ProseMirror ul[data-type="taskList"] li > label input[type="checkbox"] {
+.hd-notes-app[data-view-mode="read"]
+  .hd-notes-editor-surface
+  .ProseMirror
+  ul[data-type="taskList"]
+  li
+  > label,
+.hd-notes-app[data-view-mode="read"]
+  .hd-notes-editor-surface
+  .ProseMirror
+  ul[data-type="taskList"]
+  li
+  > label
+  input[type="checkbox"] {
   pointer-events: none;
   cursor: default;
 }
@@ -475,7 +492,6 @@
   border-radius: 0 6px 6px 0;
 }
 
-
 .hd-notes-editor-surface .ProseMirror pre {
   background: rgba(0, 0, 0, 0.08);
   border: 1px solid var(--hd-notes-border);
@@ -672,4 +688,3 @@
 .hd-excalidraw-host em {
   color: inherit !important;
 }
-

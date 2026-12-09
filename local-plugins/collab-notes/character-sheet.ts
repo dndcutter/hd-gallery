@@ -97,11 +97,7 @@ export function characterSheetToMarkdown(
   }
   lines.push("")
 
-  for (const block of [
-    ...CHARACTER_LEFT_TRAITS,
-    ...CHARACTER_RIGHT_TRAITS,
-    CHARACTER_BIO_FIELD,
-  ]) {
+  for (const block of [...CHARACTER_LEFT_TRAITS, ...CHARACTER_RIGHT_TRAITS, CHARACTER_BIO_FIELD]) {
     lines.push(`## ${block.label}`, "", blockVal(block.key) || "_(пусто)_", "")
   }
 

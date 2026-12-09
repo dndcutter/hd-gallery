@@ -276,7 +276,9 @@
   cursor: pointer;
   border-radius: 4px;
   flex-shrink: 0;
-  transition: opacity 0.15s ease, background-color 0.15s ease;
+  transition:
+    opacity 0.15s ease,
+    background-color 0.15s ease;
 }
 
 .hd-callout-header:hover .hd-callout-edit-btn {
@@ -309,7 +311,9 @@
   pointer-events: none;
   border-radius: 4px;
   flex-shrink: 0;
-  transition: transform 0.15s ease, opacity 0.15s ease;
+  transition:
+    transform 0.15s ease,
+    opacity 0.15s ease;
 }
 
 .hd-callout-header:hover .hd-callout-fold-btn {
@@ -359,4 +363,3 @@
 .hd-callout-content > *:last-child {
   margin-bottom: 0 !important;
 }
-

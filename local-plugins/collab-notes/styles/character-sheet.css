@@ -64,7 +64,9 @@
   font-size: 0.92rem;
   font-weight: 600;
   padding: 0.14rem 0.25rem;
-  transition: border-color 0.15s ease, background-color 0.15s ease;
+  transition:
+    border-color 0.15s ease,
+    background-color 0.15s ease;
 }
 
 .hd-sheet-inline-input:focus {
@@ -152,7 +154,9 @@
   border: 1px solid color-mix(in srgb, var(--hd-notes-border) 55%, transparent);
   background: rgba(175, 128, 39, 0.04);
   overflow-y: visible;
-  transition: border-color 0.15s ease, background-color 0.15s ease;
+  transition:
+    border-color 0.15s ease,
+    background-color 0.15s ease;
 }
 
 .hd-notes-app[data-notes-theme="dark"] .hd-sheet-editor {
@@ -177,4 +181,3 @@
 .hd-sheet-bio {
   width: 100%;
 }
-

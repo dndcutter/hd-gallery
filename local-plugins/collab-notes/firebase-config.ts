@@ -29,10 +29,10 @@ export const firebaseConfig: FirebaseClientConfig = {
 export function isFirebaseConfigured(cfg: FirebaseClientConfig = firebaseConfig): boolean {
   return Boolean(
     cfg.apiKey &&
-      !cfg.apiKey.startsWith("YOUR_") &&
-      cfg.projectId &&
-      !cfg.projectId.startsWith("YOUR_") &&
-      cfg.databaseURL &&
-      !cfg.databaseURL.includes("YOUR_PROJECT_ID"),
+    !cfg.apiKey.startsWith("YOUR_") &&
+    cfg.projectId &&
+    !cfg.projectId.startsWith("YOUR_") &&
+    cfg.databaseURL &&
+    !cfg.databaseURL.includes("YOUR_PROJECT_ID"),
   )
 }

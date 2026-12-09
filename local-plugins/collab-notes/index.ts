@@ -256,7 +256,10 @@ export const CollabNotes: QuartzTransformerPlugin = () => {
   }
 }
 
-async function bundleEntry(entryFile: string, outBaseName: string): Promise<{ js: string; css: string }> {
+async function bundleEntry(
+  entryFile: string,
+  outBaseName: string,
+): Promise<{ js: string; css: string }> {
   const entryPoint = path.join(pluginDir, entryFile)
   const virtualOutDir = path.join(pluginDir, `.esbuild-out-${outBaseName}`)
   const result = await esbuild({

@@ -342,10 +342,10 @@ export class FirebaseYjsProvider {
 
       const cacheHit = Boolean(
         cached?.snapshotBytes &&
-          cached.snapshotBytes.byteLength > 0 &&
-          cached.snapshotUpdatedAt !== null &&
-          serverUpdatedAt === cached.snapshotUpdatedAt &&
-          cached.snapshotRev === serverRev,
+        cached.snapshotBytes.byteLength > 0 &&
+        cached.snapshotUpdatedAt !== null &&
+        serverUpdatedAt === cached.snapshotUpdatedAt &&
+        cached.snapshotRev === serverRev,
       )
 
       let initDownloaded = this.initialUpdatesBytes
@@ -525,7 +525,11 @@ export class FirebaseYjsProvider {
       const connected = Boolean(snap.val())
       const wasDisconnected = !this.isConnected
       this.isConnected = connected
-      if (connected && (wasDisconnected || this.retryTimer !== null) && this.pendingUpdates.length > 0) {
+      if (
+        connected &&
+        (wasDisconnected || this.retryTimer !== null) &&
+        this.pendingUpdates.length > 0
+      ) {
         if (this.retryTimer !== null) {
           window.clearTimeout(this.retryTimer)
           this.retryTimer = null
@@ -588,7 +592,9 @@ export class FirebaseYjsProvider {
       if (snap.key === String(this.ydoc.clientID)) {
         if (val && typeof val.startedAt === "number") {
           this.localServerStartedAt = val.startedAt
-          for (const [otherKey, otherStarted] of Array.from(this.remoteSameUidStartedAt.entries())) {
+          for (const [otherKey, otherStarted] of Array.from(
+            this.remoteSameUidStartedAt.entries(),
+          )) {
             if (isRemoteNewer(otherStarted, Number(otherKey))) {
               triggerSuperseded()
               return
@@ -681,7 +687,10 @@ export class FirebaseYjsProvider {
           if (b64 !== this.lastAwarenessB64) {
             this.lastAwarenessB64 = b64
             const elapsed = Date.now() - this.lastAwarenessWriteAt
-            if (!this.hasWrittenInitialAwareness || (elapsed >= AWARENESS_WRITE_THROTTLE_MS && this.awarenessThrottleTimer === null)) {
+            if (
+              !this.hasWrittenInitialAwareness ||
+              (elapsed >= AWARENESS_WRITE_THROTTLE_MS && this.awarenessThrottleTimer === null)
+            ) {
               this.hasWrittenInitialAwareness = true
               this.pendingAwarenessB64 = null
               writeAwarenessPayload(b64)
@@ -752,7 +761,10 @@ export class FirebaseYjsProvider {
     const delta = this.pendingDownloadBytes
     this.pendingDownloadBytes = 0
     this.lastTrafficFlushAt = now
-    const trafficRef = ref(this.opts.db, `notes/traffic/${getCurrentTrafficMonthKey()}/downloadBytes`)
+    const trafficRef = ref(
+      this.opts.db,
+      `notes/traffic/${getCurrentTrafficMonthKey()}/downloadBytes`,
+    )
     void set(trafficRef, increment(delta)).catch(() => undefined)
   }
 
@@ -765,7 +777,11 @@ export class FirebaseYjsProvider {
     // Yjs empty doc is typically <= 2 bytes; skip writing stats for untouched empty notes
     if (skipIfEmpty && rawBytes <= 2) return
     const approxBytes = Math.ceil(rawBytes * 1.34)
-    if (!force && this.lastReportedBytes >= 0 && Math.abs(approxBytes - this.lastReportedBytes) < 512) {
+    if (
+      !force &&
+      this.lastReportedBytes >= 0 &&
+      Math.abs(approxBytes - this.lastReportedBytes) < 512
+    ) {
       return
     }
     this.lastReportedBytes = approxBytes

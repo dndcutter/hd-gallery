@@ -115,7 +115,11 @@ const DashTaskShortcut = Extension.create({
           if (!grandParent || grandParent.type.name !== "listItem") return null
 
           const checked = match[1]?.toLowerCase() === "x"
-          chain().deleteRange(range).toggleTaskList().updateAttributes("taskItem", { checked }).run()
+          chain()
+            .deleteRange(range)
+            .toggleTaskList()
+            .updateAttributes("taskItem", { checked })
+            .run()
         },
       }),
     ]
@@ -582,9 +586,7 @@ class CollabNotesController {
     this.teardownSession()
     if (updateHistory) {
       const nextUrl =
-        nextMode === "shared"
-          ? "#mode=shared"
-          : window.location.pathname + window.location.search
+        nextMode === "shared" ? "#mode=shared" : window.location.pathname + window.location.search
       window.history.replaceState(null, "", nextUrl)
     }
     this.renderForAuthState()
@@ -754,8 +756,7 @@ class CollabNotesController {
     gate.className = "hd-notes-gate"
 
     const heading = document.createElement("h2")
-    heading.textContent =
-      this.mode === "shared" ? "Общие заметки партии" : "Личная папка заметок"
+    heading.textContent = this.mode === "shared" ? "Общие заметки партии" : "Личная папка заметок"
 
     const desc = document.createElement("p")
     desc.textContent =
@@ -827,9 +828,9 @@ class CollabNotesController {
   private isViewingOtherPlayer(): boolean {
     return Boolean(
       this.mode === "personal" &&
-        this.currentUser &&
-        this.viewingUid &&
-        this.viewingUid !== this.currentUser.uid,
+      this.currentUser &&
+      this.viewingUid &&
+      this.viewingUid !== this.currentUser.uid,
     )
   }
 
@@ -857,7 +858,9 @@ class CollabNotesController {
     mobileNavTitle.type = "button"
     mobileNavTitle.className = "hd-notes-mobile-nav-current"
     mobileNavTitle.textContent = this.mode === "shared" ? "Разделы партии" : "Страницы"
-    mobileNavTitle.addEventListener("click", () => this.setMobileSidebarOpen(!this.mobileSidebarOpen))
+    mobileNavTitle.addEventListener("click", () =>
+      this.setMobileSidebarOpen(!this.mobileSidebarOpen),
+    )
     this.mobileNavTitleEl = mobileNavTitle
 
     mobileNav.append(mobileNavBtn, mobileNavTitle)
@@ -1189,7 +1192,10 @@ class CollabNotesController {
       return
     }
     const storagePct = Math.min(100, (summary.totalBytes / SPARK_STORAGE_LIMIT_BYTES) * 100)
-    const trafficPct = Math.min(100, (summary.monthlyTrafficBytes / SPARK_TRAFFIC_LIMIT_BYTES) * 100)
+    const trafficPct = Math.min(
+      100,
+      (summary.monthlyTrafficBytes / SPARK_TRAFFIC_LIMIT_BYTES) * 100,
+    )
     const maxPct = Math.max(storagePct, trafficPct)
     const pctLabel =
       storagePct > 0 && storagePct < 0.1
@@ -1343,9 +1349,7 @@ class CollabNotesController {
         })
         this.personalNotes = items
 
-        const hasSheet = items.some(
-          (n) => n.id === CHARACTER_PROFILE_NOTE_ID || n.kind === "sheet",
-        )
+        const hasSheet = items.some((n) => n.id === CHARACTER_PROFILE_NOTE_ID || n.kind === "sheet")
         if (hasSheet) {
           this.ensuredSheetUids.add(targetUid)
         } else if (
@@ -1524,16 +1528,13 @@ class CollabNotesController {
       }
 
       const now = Date.now()
-      await set(
-        ref(this.db, `notes/personal/${targetUid}/meta/${CHARACTER_PROFILE_NOTE_ID}`),
-        {
-          title: "Биография",
-          kind: "sheet",
-          order: -9999,
-          createdAt: now,
-          updatedAt: now,
-        },
-      )
+      await set(ref(this.db, `notes/personal/${targetUid}/meta/${CHARACTER_PROFILE_NOTE_ID}`), {
+        title: "Биография",
+        kind: "sheet",
+        order: -9999,
+        createdAt: now,
+        updatedAt: now,
+      })
     } catch (err) {
       this.ensuredSheetUids.delete(targetUid)
       if (reportError) {
@@ -1704,7 +1705,9 @@ class CollabNotesController {
       editableTitle: !readOnly,
       readOnly,
       enableAwareness: true,
-      onRename: readOnly ? undefined : (nextTitle) => this.renamePersonalNote(ownerUid, note.id, nextTitle),
+      onRename: readOnly
+        ? undefined
+        : (nextTitle) => this.renamePersonalNote(ownerUid, note.id, nextTitle),
       onDelete:
         readOnly || isPinnedSheet ? undefined : () => this.deletePersonalNote(ownerUid, note),
     })

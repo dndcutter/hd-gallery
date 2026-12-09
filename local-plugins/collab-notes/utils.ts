@@ -89,7 +89,9 @@ export function isSafeUrl(raw: string, allowDataImage = false): boolean {
   if (/^[a-z][a-z0-9+.-]*:/i.test(trimmed)) {
     try {
       const parsed = new URL(trimmed)
-      return parsed.protocol === "http:" || parsed.protocol === "https:" || parsed.protocol === "mailto:"
+      return (
+        parsed.protocol === "http:" || parsed.protocol === "https:" || parsed.protocol === "mailto:"
+      )
     } catch {
       return false
     }
@@ -100,7 +102,11 @@ export function isSafeUrl(raw: string, allowDataImage = false): boolean {
 export function isPermissionDeniedError(err: unknown): boolean {
   const code = String((err as { code?: string })?.code || "").toUpperCase()
   const msg = String((err as { message?: string })?.message || err || "").toLowerCase()
-  return code === "PERMISSION_DENIED" || msg.includes("permission_denied") || msg.includes("permission denied")
+  return (
+    code === "PERMISSION_DENIED" ||
+    msg.includes("permission_denied") ||
+    msg.includes("permission denied")
+  )
 }
 
 export function getDisplayName(
@@ -325,7 +331,9 @@ export function loadSiteLinkTargets(): Promise<SiteLinkTarget[]> {
   const base = getBaseUrl()
 
   cachedSiteLinksPromise = Promise.all([
-    fetch(`${staticUrl}contentIndex.json`).then((r) => (r.ok ? r.json() : {})).catch(() => ({})),
+    fetch(`${staticUrl}contentIndex.json`)
+      .then((r) => (r.ok ? r.json() : {}))
+      .catch(() => ({})),
     fetch(`${staticUrl}character-index.json`)
       .then((r) => (r.ok ? r.json() : null))
       .catch(() => null),

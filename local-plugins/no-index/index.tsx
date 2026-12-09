@@ -8,11 +8,7 @@ export const NoIndex: QuartzTransformerPlugin = () => {
     externalResources() {
       return {
         additionalHead: [
-          <meta
-            key="robots"
-            name="robots"
-            content="noindex, nofollow, noarchive, noimageindex"
-          />,
+          <meta key="robots" name="robots" content="noindex, nofollow, noarchive, noimageindex" />,
           <meta
             key="googlebot"
             name="googlebot"
@@ -25,7 +21,9 @@ export const NoIndex: QuartzTransformerPlugin = () => {
 }
 
 export const RobotsTxt: QuartzEmitterPlugin = () => {
-  const emitRobots = async (ctx: Parameters<QuartzEmitterPlugin>[0] extends never ? never : any): Promise<FilePath[]> => {
+  const emitRobots = async (
+    ctx: Parameters<QuartzEmitterPlugin>[0] extends never ? never : any,
+  ): Promise<FilePath[]> => {
     const out = await write({
       ctx,
       slug: "robots" as FullSlug,

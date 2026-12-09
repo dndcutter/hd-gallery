@@ -23,13 +23,7 @@ export interface CharacterEntry {
   mentions: MentionRef[]
 }
 
-const GENERIC_CATEGORY_NAMES = new Set([
-  "духи",
-  "привязанные",
-  "ворон",
-  "лабиринтники",
-  "танцоры",
-])
+const GENERIC_CATEGORY_NAMES = new Set(["духи", "привязанные", "ворон", "лабиринтники", "танцоры"])
 
 export function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
@@ -115,11 +109,7 @@ export function buildAliasPattern(rawAlias: string): string | null {
   const trimmed = rawAlias.trim()
   if (!trimmed) return null
   if (trimmed.endsWith("!")) {
-    const exact = trimmed
-      .slice(0, -1)
-      .trim()
-      .toLowerCase()
-      .replace(/\s+/g, "\\s+")
+    const exact = trimmed.slice(0, -1).trim().toLowerCase().replace(/\s+/g, "\\s+")
     return exact ? exact.split("\\s+").map(escapeRegExp).join("\\s+") : null
   }
   return buildPhrasePattern(trimmed)
@@ -224,13 +214,21 @@ function hastText(node: RootContent | Root, skipMedia = false): string {
     return ""
   }
   if (node.tagName === "a" && node.properties?.role === "anchor") return ""
-  if (skipMedia && (node.tagName === "img" || classes.includes("lightbox-wrapper") || classes.includes("internal-embed"))) {
+  if (
+    skipMedia &&
+    (node.tagName === "img" ||
+      classes.includes("lightbox-wrapper") ||
+      classes.includes("internal-embed"))
+  ) {
     return ""
   }
   return node.children.map((c) => hastText(c, skipMedia)).join("")
 }
 
-function findFirstElement(node: RootContent | Root, pred: (el: Element) => boolean): Element | null {
+function findFirstElement(
+  node: RootContent | Root,
+  pred: (el: Element) => boolean,
+): Element | null {
   if (isElement(node)) {
     if (pred(node)) return node
     for (const child of node.children) {
@@ -263,7 +261,9 @@ function isAnyHeadingBlock(el: Element): boolean {
   if (el.tagName === "div") {
     const classes = getClasses(el)
     if (classes.some((c) => c.startsWith("el-h"))) return true
-    return findFirstElement(el, (c) => ["h1", "h2", "h3", "h4", "h5", "h6"].includes(c.tagName)) !== null
+    return (
+      findFirstElement(el, (c) => ["h1", "h2", "h3", "h4", "h5", "h6"].includes(c.tagName)) !== null
+    )
   }
   return false
 }
@@ -652,7 +652,10 @@ export function transformCharacterGalleryTree(tree: Root, isPC: boolean): void {
 }
 
 export const CharacterGalleryEmitter: QuartzEmitterPlugin = () => {
-  const buildAndEmit = async (ctx: Parameters<QuartzEmitterPlugin>[0] extends never ? never : any, content: any[]): Promise<FilePath[]> => {
+  const buildAndEmit = async (
+    ctx: Parameters<QuartzEmitterPlugin>[0] extends never ? never : any,
+    content: any[],
+  ): Promise<FilePath[]> => {
     const characters: CharacterEntry[] = []
 
     for (const [tree, vfile] of content) {
@@ -699,10 +702,19 @@ export const CharacterGalleryEmitter: QuartzEmitterPlugin = () => {
 
       const rawSlug = String(vfile.data?.slug ?? "")
       const slug = simplifySlug(vfile.data.slug as FullSlug)
-      if (!vfile.data?.filePath || slug === "index" || slug.endsWith("/") || rawSlug.endsWith("/index") || slug.startsWith("правила/") || slug.startsWith("tags/")) continue
+      if (
+        !vfile.data?.filePath ||
+        slug === "index" ||
+        slug.endsWith("/") ||
+        rawSlug.endsWith("/index") ||
+        slug.startsWith("правила/") ||
+        slug.startsWith("tags/")
+      )
+        continue
 
       const title = String(fm?.title ?? vfile.data?.slug ?? slug)
-      const plainText = typeof vfile.data?.text === "string" ? vfile.data.text : hastText(tree as Root)
+      const plainText =
+        typeof vfile.data?.text === "string" ? vfile.data.text : hastText(tree as Root)
 
       for (const { char, regex } of compiled) {
         if (regex.test(plainText)) {

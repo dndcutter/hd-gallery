@@ -128,8 +128,7 @@ export const ObsidianCallout = Node.create({
       title: {
         default: "",
         parseHTML: (el) => el.getAttribute("data-callout-title") || "",
-        renderHTML: (attrs) =>
-          attrs.title ? { "data-callout-title": String(attrs.title) } : {},
+        renderHTML: (attrs) => (attrs.title ? { "data-callout-title": String(attrs.title) } : {}),
       },
       fold: {
         default: "",
@@ -403,7 +402,12 @@ export const ObsidianCallout = Node.create({
         if (!editor.isEditable) return
         const pos = typeof getPos === "function" ? getPos() : undefined
         if (typeof pos !== "number") return
-        editor.chain().focus().setTextSelection(pos + 1).unsetCallout().run()
+        editor
+          .chain()
+          .focus()
+          .setTextSelection(pos + 1)
+          .unsetCallout()
+          .run()
       })
 
       syncUi()
@@ -469,7 +473,9 @@ export const ObsidianCallout = Node.create({
           if (editor.isActive(this.name)) {
             if (attrs?.type) {
               const preset = resolveCalloutPreset(attrs.type)
-              const cur = resolveCalloutPreset(String(editor.getAttributes(this.name).type || "note"))
+              const cur = resolveCalloutPreset(
+                String(editor.getAttributes(this.name).type || "note"),
+              )
               if (cur.type !== preset.type) {
                 return commands.updateAttributes(this.name, { type: preset.type })
               }
@@ -516,7 +522,9 @@ export const ObsidianCallout = Node.create({
           const mappedFrom = tr.mapping.map(range.from)
           const blockRange = tr.doc.resolve(mappedFrom).blockRange()
           if (blockRange) {
-            tr.wrap(blockRange, [{ type: this.type, attrs: { type: preset.type, title: "", fold } }])
+            tr.wrap(blockRange, [
+              { type: this.type, attrs: { type: preset.type, title: "", fold } },
+            ])
           }
         },
       }),
@@ -689,9 +697,7 @@ export const ObsidianCallout = Node.create({
                 if (innerParagraphs.length === 0) {
                   innerParagraphs.push(schema.nodes.paragraph.create())
                 }
-                blocks.push(
-                  calloutType.create({ type: preset.type, title, fold }, innerParagraphs),
-                )
+                blocks.push(calloutType.create({ type: preset.type, title, fold }, innerParagraphs))
               } else {
                 const trimmed = line.replace(/^\s*>\s?/, "")
                 blocks.push(
