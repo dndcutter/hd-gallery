@@ -1,16 +1,17 @@
 import fs from "node:fs"
 import path from "node:path"
-import type { Element, Root, RootContent } from "hast"
+import type { Element, ElementContent, Root, RootContent } from "hast"
+import type { PluggableList } from "unified"
 import { QuartzEmitterPlugin, QuartzTransformerPlugin } from "../../quartz/plugins/types"
 import { write } from "../../quartz/plugins/emitters/helpers"
 import { FilePath, FullSlug, joinSegments, simplifySlug } from "../../quartz/util/path"
 
-interface MentionRef {
+export interface MentionRef {
   title: string
   slug: string
 }
 
-interface CharacterEntry {
+export interface CharacterEntry {
   key: string
   id: string
   slug: string
@@ -30,11 +31,11 @@ const GENERIC_CATEGORY_NAMES = new Set([
   "танцоры",
 ])
 
-function escapeRegExp(s: string): string {
+export function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 }
 
-function declineWord(word: string): string {
+export function declineWord(word: string): string {
   if (word.length < 3) return escapeRegExp(word)
 
   if (word.endsWith("ия")) {
@@ -72,7 +73,7 @@ function declineWord(word: string): string {
   return `${escapeRegExp(word)}(?:а|у|ом|ём|е)?`
 }
 
-function declineToken(token: string): string {
+export function declineToken(token: string): string {
   const hyphenParts = token.split("-").filter(Boolean)
   if (hyphenParts.length <= 1) return declineWord(token)
   let pattern = declineWord(hyphenParts[0])
@@ -93,7 +94,7 @@ function buildOptionalChain(tokens: string[]): string {
   return `(?:\\s+${declineToken(head)}${buildOptionalChain(tail)})?`
 }
 
-function buildPhrasePattern(phrase: string): string | null {
+export function buildPhrasePattern(phrase: string): string | null {
   const headPart = phrase.split(",")[0]?.trim() ?? ""
   const words = headPart
     .toLowerCase()
@@ -110,7 +111,7 @@ function buildPhrasePattern(phrase: string): string | null {
   return `${declineToken(words[0])}${buildOptionalChain(words.slice(1))}`
 }
 
-function buildAliasPattern(rawAlias: string): string | null {
+export function buildAliasPattern(rawAlias: string): string | null {
   const trimmed = rawAlias.trim()
   if (!trimmed) return null
   if (trimmed.endsWith("!")) {
@@ -124,7 +125,7 @@ function buildAliasPattern(rawAlias: string): string | null {
   return buildPhrasePattern(trimmed)
 }
 
-function buildMatchPattern(rawName: string, aliases: string[] = []): string | null {
+export function buildMatchPattern(rawName: string, aliases: string[] = []): string | null {
   const clean = rawName.replace(/~~/g, "").replace(/💀/g, "").trim()
   const lower = clean.toLowerCase()
   if (!lower || GENERIC_CATEGORY_NAMES.has(lower)) return null
@@ -154,7 +155,7 @@ function normalizeHeadingKey(raw: string): string {
     .toLowerCase()
 }
 
-function extractAliasesFromMarkdown(rawMd: string, isPC: boolean): Map<string, string[]> {
+export function extractAliasesFromMarkdown(rawMd: string, isPC: boolean): Map<string, string[]> {
   const map = new Map<string, string[]>()
   const lines = rawMd.split(/\r?\n/)
   let inCodeBlock = false
@@ -275,7 +276,7 @@ function normalizeRootAssetUrl(pageSlug: string, rawSrc: string): string {
   return path.posix.normalize(joined).replace(/^(\.\.\/)+/, "")
 }
 
-function extractCharactersFromGallery(
+export function extractCharactersFromGallery(
   tree: Root,
   pageSlug: string,
   isPC: boolean,
@@ -348,21 +349,326 @@ function extractCharactersFromGallery(
   return entries
 }
 
+function addClasses(el: Element, ...toAdd: string[]): void {
+  const merged = Array.from(new Set([...getClasses(el), ...toAdd]))
+  el.properties = { ...(el.properties || {}), className: merged }
+}
+
+function trimTrailingBreaksAndSpace(el: Element): void {
+  while (el.children.length > 0) {
+    const last = el.children[el.children.length - 1]
+    if (last.type === "text" && last.value.trim() === "") {
+      el.children.pop()
+      continue
+    }
+    if (last.type === "element" && last.tagName === "br") {
+      el.children.pop()
+      continue
+    }
+    break
+  }
+}
+
+function extractImagesAndClean(node: ElementContent, outImages: Element[]): ElementContent | null {
+  if (node.type !== "element") return node
+  const classes = getClasses(node)
+  if (classes.includes("lightbox-wrapper") || node.tagName === "img") {
+    outImages.push(node)
+    return null
+  }
+
+  const nextChildren: ElementContent[] = []
+  for (const child of node.children) {
+    const cleaned = extractImagesAndClean(child, outImages)
+    if (cleaned !== null) {
+      nextChildren.push(cleaned)
+    }
+  }
+  node.children = nextChildren
+
+  if (node.tagName === "span" && classes.includes("internal-embed")) {
+    const hasImg = findFirstElement(node, (c) => c.tagName === "img") !== null
+    if (!hasImg && hastText(node, true).trim() === "") {
+      return null
+    }
+  }
+
+  if (node.tagName === "p") {
+    trimTrailingBreaksAndSpace(node)
+  }
+
+  return node
+}
+
+function collectParagraphs(node: Element): Element[] {
+  if (node.tagName === "p") return [node]
+  const out: Element[] = []
+  for (const child of node.children) {
+    if (isElement(child)) {
+      if (getClasses(child).includes("lightbox-wrapper")) continue
+      out.push(...collectParagraphs(child))
+    }
+  }
+  return out
+}
+
+function cleanHeadingChildren(children: ElementContent[], removeStrike: boolean): ElementContent[] {
+  const out: ElementContent[] = []
+  for (const child of children) {
+    if (child.type === "text") {
+      const value = removeStrike ? child.value.replace(/~~/g, "") : child.value
+      if (value) out.push({ type: "text", value })
+      continue
+    }
+    if (!isElement(child)) {
+      out.push(child)
+      continue
+    }
+    const classes = getClasses(child)
+    if (
+      (child.tagName === "a" && child.properties?.role === "anchor") ||
+      classes.includes("heading-collapse-indicator") ||
+      classes.includes("svg-icon") ||
+      classes.includes("right-triangle")
+    ) {
+      continue
+    }
+    const cleanedChildren = cleanHeadingChildren(child.children, removeStrike)
+    if (removeStrike && (child.tagName === "del" || child.tagName === "s")) {
+      out.push(...cleanedChildren)
+      continue
+    }
+    child.children = cleanedChildren
+    out.push(child)
+  }
+  return out
+}
+
+function getCssClassList(fm: Record<string, unknown> | undefined): string[] {
+  const rawCss = fm?.cssclasses
+  if (Array.isArray(rawCss)) return rawCss.map((c: unknown) => String(c))
+  if (typeof rawCss === "string") return [rawCss]
+  return []
+}
+
+/** Transforms gallery headings and portraits in HAST into `.npc-grid` / `.npc-card` layout. */
+export function transformCharacterGalleryTree(tree: Root, isPC: boolean): void {
+  const topElements = tree.children.filter(isElement)
+  const newChildren: RootContent[] = []
+  let currentGrid: Element | null = null
+  let isResting = false
+  let isCompanion = false
+
+  for (let i = 0; i < topElements.length; i++) {
+    const block = topElements[i]
+    const h = unwrapHeadingBlock(block, isPC)
+
+    if (!h) {
+      if (isAnyHeadingBlock(block)) {
+        currentGrid = null
+        newChildren.push(block)
+        if (isPC) {
+          const hEl = ["h1", "h2"].includes(block.tagName)
+            ? block
+            : findFirstElement(block, (c) => c.tagName === "h1" || c.tagName === "h2")
+          if (hEl) {
+            const hid = String(hEl.properties?.id || "").toLowerCase()
+            const htxt = hastText(hEl).toLowerCase()
+            isResting =
+              hid.includes("адыха") ||
+              hid.includes("отдыха") ||
+              hid.includes("запас") ||
+              htxt.includes("адыха") ||
+              htxt.includes("отдыха") ||
+              htxt.includes("запас") ||
+              hid.includes("reserve") ||
+              hid.includes("rest")
+            isCompanion =
+              hid.includes("спутник") ||
+              htxt.includes("спутник") ||
+              hid.includes("companion") ||
+              hid.includes("familiar") ||
+              htxt.includes("фамильяр") ||
+              htxt.includes("питомец")
+          }
+        }
+      } else if (
+        hastText(block, true).trim().length > 0 ||
+        findFirstElement(block, (c) => c.tagName === "img") !== null
+      ) {
+        currentGrid = null
+        newChildren.push(block)
+      }
+      continue
+    }
+
+    const items: Element[] = []
+    const descEls: Element[] = []
+
+    let j = i + 1
+    while (j < topElements.length && !isAnyHeadingBlock(topElements[j])) {
+      const sibling = topElements[j]
+      extractImagesAndClean(sibling, items)
+
+      const paragraphs = collectParagraphs(sibling)
+      if (paragraphs.length > 0) {
+        for (const p of paragraphs) {
+          trimTrailingBreaksAndSpace(p)
+          if (hastText(p, true).trim().length > 0) {
+            p.properties = { ...(p.properties || {}), className: ["npc-desc"] }
+            descEls.push(p)
+          }
+        }
+      } else {
+        const text = hastText(sibling, true).trim()
+        if (text.length > 0) {
+          sibling.properties = { ...(sibling.properties || {}), className: ["npc-desc"] }
+          descEls.push(sibling)
+        }
+      }
+      j++
+    }
+    i = j - 1
+
+    const rawName = hastText(h).trim()
+    if (!rawName) continue
+
+    const isDead =
+      findFirstElement(h, (el) => el.tagName === "del" || el.tagName === "s") !== null ||
+      rawName.includes("~~") ||
+      rawName.includes("💀") ||
+      descEls.some(
+        (el) =>
+          findFirstElement(el, (c) => c.tagName === "del" || c.tagName === "s") !== null ||
+          hastText(el, true).includes("~~") ||
+          /погиб|мертв|мёртв/i.test(hastText(el, true)),
+      )
+
+    h.children = cleanHeadingChildren(h.children, isDead)
+
+    let portraitEl: Element
+    if (items.length === 0) {
+      portraitEl = {
+        type: "element",
+        tagName: "div",
+        properties: { className: ["npc-portrait", "npc-portrait-placeholder"] },
+        children: [
+          {
+            type: "element",
+            tagName: "span",
+            properties: {},
+            children: [{ type: "text", value: "?" }],
+          },
+        ],
+      }
+    } else if (items.length === 1) {
+      portraitEl = {
+        type: "element",
+        tagName: "div",
+        properties: { className: ["npc-portrait"] },
+        children: [items[0]],
+      }
+    } else {
+      items.forEach((item, idx) => {
+        if (idx === 0) addClasses(item, "carousel-slide", "active")
+        else addClasses(item, "carousel-slide")
+      })
+
+      const controls: Element = {
+        type: "element",
+        tagName: "div",
+        properties: { className: ["carousel-controls"] },
+        children: [
+          {
+            type: "element",
+            tagName: "button",
+            properties: {
+              type: "button",
+              className: ["carousel-arrow", "prev"],
+              "aria-label": "Предыдущее",
+            },
+            children: [{ type: "text", value: "\u2039" }],
+          },
+          {
+            type: "element",
+            tagName: "span",
+            properties: { className: ["carousel-badge"] },
+            children: [{ type: "text", value: `1 / ${items.length}` }],
+          },
+          {
+            type: "element",
+            tagName: "button",
+            properties: {
+              type: "button",
+              className: ["carousel-arrow", "next"],
+              "aria-label": "Следующее",
+            },
+            children: [{ type: "text", value: "\u203a" }],
+          },
+        ],
+      }
+
+      portraitEl = {
+        type: "element",
+        tagName: "div",
+        properties: { className: ["npc-carousel"] },
+        children: [...items, controls],
+      }
+    }
+
+    const cardClasses = ["npc-card"]
+    if (isCompanion) cardClasses.push("pc-companion")
+    if (isResting) cardClasses.push("pc-resting")
+    if (isDead) cardClasses.push("is-dead")
+
+    const id = typeof h.properties?.id === "string" ? h.properties.id : ""
+    const card: Element = {
+      type: "element",
+      tagName: "div",
+      properties: {
+        className: cardClasses,
+        "data-target-card": "true",
+        ...(id ? { "data-char-id": id, "data-anchor-id": id } : {}),
+      },
+      children: [portraitEl, h, ...descEls],
+    }
+
+    if (!currentGrid) {
+      currentGrid = {
+        type: "element",
+        tagName: "div",
+        properties: {
+          className: isCompanion ? ["npc-grid", "companion-grid"] : ["npc-grid"],
+        },
+        children: [],
+      }
+      newChildren.push(currentGrid)
+    }
+
+    currentGrid.children.push(card)
+  }
+
+  tree.children = newChildren
+}
+
 export const CharacterGalleryEmitter: QuartzEmitterPlugin = () => {
   const buildAndEmit = async (ctx: Parameters<QuartzEmitterPlugin>[0] extends never ? never : any, content: any[]): Promise<FilePath[]> => {
     const characters: CharacterEntry[] = []
 
     for (const [tree, vfile] of content) {
       const fm = vfile.data?.frontmatter
-      const rawCss = fm?.cssclasses
-      const cssList: string[] = Array.isArray(rawCss)
-        ? rawCss.map((c: unknown) => String(c))
-        : typeof rawCss === "string"
-          ? [rawCss]
-          : []
+      const cssList = getCssClassList(fm)
       const isNpc = cssList.includes("npc-gallery")
       const isPc = cssList.includes("pc-gallery")
       if (!isNpc && !isPc) continue
+
+      const preExtracted = (vfile.data as Record<string, unknown> | undefined)?.hdCharacters
+      if (Array.isArray(preExtracted)) {
+        for (const entry of preExtracted as CharacterEntry[]) {
+          characters.push({ ...entry, mentions: [] })
+        }
+        continue
+      }
 
       let aliasesByHeading = new Map<string, string[]>()
       const filePath = typeof vfile.data?.filePath === "string" ? vfile.data.filePath : ""
@@ -388,12 +694,7 @@ export const CharacterGalleryEmitter: QuartzEmitterPlugin = () => {
       const fm = vfile.data?.frontmatter
       if (vfile.data?.unlisted || fm?.password || fm?.draft) continue
 
-      const rawCss = fm?.cssclasses
-      const cssList: string[] = Array.isArray(rawCss)
-        ? rawCss.map((c: unknown) => String(c))
-        : typeof rawCss === "string"
-          ? [rawCss]
-          : []
+      const cssList = getCssClassList(fm)
       if (cssList.includes("npc-gallery") || cssList.includes("pc-gallery")) continue
 
       const rawSlug = String(vfile.data?.slug ?? "")
@@ -647,272 +948,40 @@ article.pc-gallery .npc-card.is-target-highlight .npc-portrait-placeholder {
 `
 
 const characterGalleryScript = `
-function initCharacterGallery() {
+function initCharacterCarousels() {
   if (typeof document === "undefined" || typeof document.querySelectorAll !== "function") return;
-  const articles = document.querySelectorAll("article.npc-gallery, article.pc-gallery");
-  if (articles.length === 0) return;
+  const carousels = document.querySelectorAll("article.npc-gallery .npc-carousel, article.pc-gallery .npc-carousel");
+  if (carousels.length === 0) return;
 
-  function isHeadingEl(el) {
-    if (!el) return false;
-    if (["H1", "H2", "H3", "H4", "H5", "H6"].includes(el.tagName)) return true;
-    if (el.matches && (el.matches("[class*='el-h1'], [class*='el-h2'], [class*='el-h3'], [class*='el-h4'], [class*='el-h5'], [class*='el-h6']") || el.querySelector("h1, h2, h3, h4, h5, h6"))) {
-      return true;
+  carousels.forEach(carousel => {
+    if (carousel.dataset.carouselBound === "true") return;
+    carousel.dataset.carouselBound = "true";
+
+    const items = Array.from(carousel.querySelectorAll(".carousel-slide"));
+    const prevBtn = carousel.querySelector(".carousel-arrow.prev");
+    const nextBtn = carousel.querySelector(".carousel-arrow.next");
+    const badge = carousel.querySelector(".carousel-badge");
+    if (items.length <= 1 || !prevBtn || !nextBtn || !badge) return;
+
+    let currentIdx = Math.max(0, items.findIndex(el => el.classList.contains("active")));
+
+    function updateSlide(newIdx) {
+      items[currentIdx].classList.remove("active");
+      currentIdx = (newIdx + items.length) % items.length;
+      items[currentIdx].classList.add("active");
+      badge.textContent = (currentIdx + 1) + " / " + items.length;
     }
-    return false;
-  }
 
-  function getHeadingFromEl(el) {
-    if (!el) return null;
-    if (["H1", "H2", "H3", "H4", "H5", "H6"].includes(el.tagName)) return el;
-    return el.querySelector ? el.querySelector("h1, h2, h3, h4, h5, h6") : null;
-  }
+    prevBtn.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      updateSlide(currentIdx - 1);
+    });
 
-  articles.forEach(article => {
-    const isPC = article.classList.contains("pc-gallery");
-    const headingSelector = isPC ? "h2, h3" : "h3";
-    const headings = Array.from(article.querySelectorAll(headingSelector));
-    if (headings.length === 0) return;
-
-    headings.forEach(h => {
-      if (h.closest(".npc-card")) return;
-
-      // In Obsidian/Quartz-rendered HTML, headings might be wrapped in <div class="el-h3">
-      let block = h;
-      if (h.parentElement && h.parentElement !== article && (h.parentElement.matches("[class*='el-h']") || h.parentElement.children.length === 1)) {
-        block = h.parentElement;
-      }
-
-      const items = [];
-      const elementsToRemove = [];
-      const descEls = [];
-
-      let current = block.nextElementSibling;
-      while (current && !isHeadingEl(current)) {
-        if (current.classList.contains("npc-grid")) break;
-
-        // Extract any description paragraphs inside current container (e.g. <div class="el-p"><p><em>Desc</em></p>...</div>)
-        const paragraphs = Array.from(current.matches("p") ? [current] : current.querySelectorAll("p"));
-        paragraphs.forEach(p => {
-          if (!p.querySelector(".lightbox-wrapper, img")) {
-            // HTML5 parser closes <p> on <div class="lightbox-wrapper">, leaving an empty <span class="internal-embed"> inside <p>
-            p.querySelectorAll(".internal-embed").forEach(span => {
-              if (!span.querySelector("img")) span.remove();
-            });
-            while (p.lastElementChild && p.lastElementChild.tagName === "BR") {
-              p.lastElementChild.remove();
-            }
-            const txt = p.textContent.trim();
-            if (txt.length > 0) {
-              descEls.push(p);
-            }
-          }
-        });
-
-        let imgWrappers = [];
-        if (current.matches(".lightbox-wrapper, img") || (current.matches(".internal-embed") && current.querySelector("img"))) {
-          imgWrappers = [current];
-        } else {
-          // Query actual <img> elements so empty orphan <span class="internal-embed"> nodes
-          // created by HTML5 <p>/<div> auto-closing are never counted as slides.
-          const seen = new Set();
-          Array.from(current.querySelectorAll("img")).forEach(img => {
-            const wrapper = img.closest(".lightbox-wrapper") || img.closest(".internal-embed") || img;
-            if (current.contains(wrapper) && !seen.has(wrapper)) {
-              seen.add(wrapper);
-              imgWrappers.push(wrapper);
-            }
-          });
-        }
-
-        if (imgWrappers.length > 0) {
-          items.push(...imgWrappers);
-          elementsToRemove.push(current);
-        } else {
-          const text = current.textContent.trim();
-          if (paragraphs.length > 0) {
-            // <p> nodes (descriptions or empty stripped-comment paragraphs) are either moved into card or empty; remove wrapper
-            if (!descEls.includes(current)) {
-              elementsToRemove.push(current);
-            }
-          } else if (text.length === 0 && !current.querySelector("img")) {
-            elementsToRemove.push(current);
-          } else if (text.length > 0) {
-            descEls.push(current);
-          }
-        }
-
-        current = current.nextElementSibling;
-      }
-
-      if (!(h.textContent || "").trim()) return;
-
-      elementsToRemove.forEach(el => {
-        if (el && el.parentNode) el.remove();
-      });
-
-      let prev = block.previousElementSibling;
-      while (prev && !isHeadingEl(prev) && !prev.classList.contains("npc-grid") && prev.textContent.trim() === "" && !prev.querySelector("img")) {
-        const empty = prev;
-        prev = prev.previousElementSibling;
-        empty.remove();
-      }
-
-      let grid = prev;
-      if (!grid || !grid.classList.contains("npc-grid")) {
-        grid = document.createElement("div");
-        grid.className = "npc-grid";
-        block.parentNode.insertBefore(grid, block);
-      }
-
-      const card = document.createElement("div");
-      card.className = "npc-card";
-
-      // Detect if in resting section (e.g. #адыхают) or companion section (e.g. #спутники)
-      let isResting = false;
-      let isCompanion = false;
-      if (isPC) {
-        let prev = grid.previousElementSibling;
-        while (prev) {
-          const hEl = getHeadingFromEl(prev);
-          if (hEl && (hEl.tagName === "H1" || hEl.tagName === "H2")) {
-            const id = (hEl.id || "").toLowerCase();
-            const txt = (hEl.textContent || "").toLowerCase();
-            if (id.includes("адыха") || id.includes("отдыха") || id.includes("запас") || txt.includes("адыха") || txt.includes("отдыха") || txt.includes("запас") || id.includes("reserve") || id.includes("rest")) {
-              isResting = true;
-            }
-            if (id.includes("спутник") || txt.includes("спутник") || id.includes("companion") || id.includes("familiar") || txt.includes("фамильяр") || txt.includes("питомец")) {
-              isCompanion = true;
-            }
-            break;
-          }
-          prev = prev.previousElementSibling;
-        }
-      }
-
-      if (isCompanion) {
-        grid.classList.add("companion-grid");
-        card.classList.add("pc-companion");
-      }
-
-      if (isResting) {
-        card.classList.add("pc-resting");
-      }
-
-      // Detect dead status (strike-through ~~name~~, <del>, <s>, or death keywords)
-      let isDead = false;
-      if (h.querySelector("del, s") || h.textContent.includes("~~") || h.textContent.includes("💀")) {
-        isDead = true;
-      } else if (descEls.some(el => el.querySelector("del, s") || el.textContent.includes("~~") || el.textContent.toLowerCase().includes("погиб") || el.textContent.toLowerCase().includes("мертв") || el.textContent.toLowerCase().includes("мёртв"))) {
-        isDead = true;
-      }
-
-      if (isDead) {
-        card.classList.add("is-dead");
-        // Remove strikethrough tags so title remains clean and not crossed out
-        h.querySelectorAll("del, s").forEach(del => {
-          del.replaceWith(...del.childNodes);
-        });
-        if (h.innerHTML.includes("~~")) {
-          h.innerHTML = h.innerHTML.replace(/~~(.*?)~~/g, "$1");
-        }
-      }
-
-      if (items.length === 0) {
-        const portraitBox = document.createElement("div");
-        portraitBox.className = "npc-portrait npc-portrait-placeholder";
-        const q = document.createElement("span");
-        q.textContent = "?";
-        portraitBox.appendChild(q);
-        card.appendChild(portraitBox);
-      } else if (items.length === 1) {
-        const portraitBox = document.createElement("div");
-        portraitBox.className = "npc-portrait";
-        portraitBox.appendChild(items[0]);
-        card.appendChild(portraitBox);
-      } else {
-        const carousel = document.createElement("div");
-        carousel.className = "npc-carousel";
-
-        items.forEach((item, idx) => {
-          item.classList.add("carousel-slide");
-          if (idx === 0) {
-            item.classList.add("active");
-          } else {
-            item.classList.remove("active");
-          }
-          carousel.appendChild(item);
-        });
-
-        let currentIdx = 0;
-
-        const controls = document.createElement("div");
-        controls.className = "carousel-controls";
-
-        const prevBtn = document.createElement("button");
-        prevBtn.className = "carousel-arrow prev";
-        prevBtn.innerHTML = "&#8249;";
-        prevBtn.setAttribute("type", "button");
-        prevBtn.setAttribute("aria-label", "Предыдущее");
-
-        const badge = document.createElement("span");
-        badge.className = "carousel-badge";
-        badge.textContent = "1 / " + items.length;
-
-        const nextBtn = document.createElement("button");
-        nextBtn.className = "carousel-arrow next";
-        nextBtn.innerHTML = "&#8250;";
-        nextBtn.setAttribute("type", "button");
-        nextBtn.setAttribute("aria-label", "Следующее");
-
-        function updateSlide(newIdx) {
-          items[currentIdx].classList.remove("active");
-          currentIdx = (newIdx + items.length) % items.length;
-          items[currentIdx].classList.add("active");
-          badge.textContent = (currentIdx + 1) + " / " + items.length;
-        }
-
-        prevBtn.addEventListener("click", (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          updateSlide(currentIdx - 1);
-        });
-
-        nextBtn.addEventListener("click", (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          updateSlide(currentIdx + 1);
-        });
-
-        controls.appendChild(prevBtn);
-        controls.appendChild(badge);
-        controls.appendChild(nextBtn);
-
-        carousel.appendChild(controls);
-        card.appendChild(carousel);
-      }
-
-      const anchor = h.querySelector("a[role='anchor']");
-      if (anchor) anchor.remove();
-      h.querySelectorAll(".heading-collapse-indicator, .svg-icon, .right-triangle").forEach(el => el.remove());
-
-      card.appendChild(h);
-
-      descEls.forEach(el => {
-        el.className = "npc-desc";
-        card.appendChild(el);
-      });
-
-      if (block !== h && block.parentNode) {
-        block.remove();
-      }
-
-      card.dataset.targetCard = "true";
-      if (h.id) {
-        card.dataset.charId = h.id;
-        card.dataset.anchorId = h.id;
-      }
-
-      grid.appendChild(card);
+    nextBtn.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      updateSlide(currentIdx + 1);
     });
   });
 
@@ -937,6 +1006,19 @@ function loadCharacterIndex() {
     .then(r => (r.ok ? r.json() : null))
     .catch(() => null);
   return window.__hdCharIndexPromise;
+}
+
+function getCompiledCharacters(characters) {
+  if (Array.isArray(window.__hdCharCompiled) && window.__hdCharCompiledSource === characters) {
+    return window.__hdCharCompiled;
+  }
+  const compiled = characters.map(c => ({
+    char: c,
+    regex: new RegExp("(?<![\\\\p{L}\\\\p{N}_])(" + c.match + ")(?![\\\\p{L}\\\\p{N}_])", "iu"),
+  }));
+  window.__hdCharCompiledSource = characters;
+  window.__hdCharCompiled = compiled;
+  return compiled;
 }
 
 function navigateToUrl(href, e) {
@@ -983,9 +1065,81 @@ function positionFloatingNear(el, anchorRect, preferSide) {
   el.style.top = Math.round(top) + "px";
 }
 
+function normalizePageSlug(raw) {
+  return String(raw || "")
+    .replace(/^\\/+|\\/+$/g, "")
+    .replace(/\\/index$/i, "")
+    .replace(/\\.html$/i, "")
+    .toLowerCase();
+}
+
+function getSharedMentionsPop() {
+  let pop = document.querySelector(".char-mentions-popover");
+  if (!pop) {
+    pop = document.createElement("div");
+    pop.className = "char-mentions-popover";
+    document.body.appendChild(pop);
+  }
+  if (!window.__hdCharMentionsState) {
+    window.__hdCharMentionsState = {
+      hideTimer: null,
+      activeCard: null,
+      closePop: () => {
+        clearTimeout(window.__hdCharMentionsState.hideTimer);
+        pop.classList.remove("is-open");
+        window.__hdCharMentionsState.activeCard = null;
+      },
+      scheduleClose: () => {
+        clearTimeout(window.__hdCharMentionsState.hideTimer);
+        window.__hdCharMentionsState.hideTimer = setTimeout(() => {
+          window.__hdCharMentionsState.closePop();
+        }, 180);
+      },
+    };
+  }
+  if (pop.dataset.hdPopBound !== "true") {
+    pop.dataset.hdPopBound = "true";
+    pop.addEventListener("mouseenter", () => clearTimeout(window.__hdCharMentionsState.hideTimer));
+    pop.addEventListener("mouseleave", () => window.__hdCharMentionsState.scheduleClose());
+  }
+  return { pop, state: window.__hdCharMentionsState };
+}
+
+function getSharedCardPop() {
+  let cardPop = document.querySelector(".char-floating-card");
+  if (!cardPop) {
+    cardPop = document.createElement("div");
+    cardPop.className = "char-floating-card";
+    document.body.appendChild(cardPop);
+  }
+  if (!window.__hdCharCardState) {
+    window.__hdCharCardState = {
+      hideTimer: null,
+      closePop: () => {
+        clearTimeout(window.__hdCharCardState.hideTimer);
+        cardPop.classList.remove("is-open");
+      },
+      scheduleClose: () => {
+        clearTimeout(window.__hdCharCardState.hideTimer);
+        window.__hdCharCardState.hideTimer = setTimeout(() => {
+          window.__hdCharCardState.closePop();
+        }, 120);
+      },
+    };
+  }
+  if (cardPop.dataset.hdPopBound !== "true") {
+    cardPop.dataset.hdPopBound = "true";
+    cardPop.addEventListener("mouseenter", () => clearTimeout(window.__hdCharCardState.hideTimer));
+    cardPop.addEventListener("mouseleave", () => window.__hdCharCardState.scheduleClose());
+  }
+  return { cardPop, state: window.__hdCharCardState };
+}
+
 async function initCharacterMentionsAndRefs() {
   if (typeof document === "undefined" || typeof document.querySelectorAll !== "function") return;
+  const runSeq = (window.__hdCharRunSeq = (window.__hdCharRunSeq || 0) + 1);
   const data = await loadCharacterIndex();
+  if (runSeq !== window.__hdCharRunSeq) return;
   if (!data || !Array.isArray(data.characters) || data.characters.length === 0) return;
 
   const base = getBaseUrl();
@@ -994,35 +1148,20 @@ async function initCharacterMentionsAndRefs() {
   // 1. Gallery pages: hover/tap a character card to see a floating list of mentioning documents
   const galleryArticles = document.querySelectorAll("article.npc-gallery, article.pc-gallery");
   if (galleryArticles.length > 0) {
-    const byId = new Map();
+    const byKeyLower = new Map();
+    const byIdLower = new Map();
     characters.forEach(c => {
-      if (c.id) byId.set(c.id, c);
+      if (c.key) byKeyLower.set(String(c.key).toLowerCase(), c);
+      if (c.id) byIdLower.set(String(c.id).toLowerCase(), c);
     });
 
-    let pop = document.querySelector(".char-mentions-popover");
-    if (!pop) {
-      pop = document.createElement("div");
-      pop.className = "char-mentions-popover";
-      document.body.appendChild(pop);
-    }
-
-    let hideTimer = null;
-    let activeCard = null;
-
-    function closePop() {
-      pop.classList.remove("is-open");
-      activeCard = null;
-    }
-
-    function scheduleClose() {
-      clearTimeout(hideTimer);
-      hideTimer = setTimeout(closePop, 180);
-    }
+    const pageSlug = normalizePageSlug(document.body && document.body.dataset ? document.body.dataset.slug : "");
+    const { pop, state } = getSharedMentionsPop();
 
     function openPopFor(card, char) {
-      clearTimeout(hideTimer);
-      if (activeCard !== card) {
-        activeCard = card;
+      clearTimeout(state.hideTimer);
+      if (state.activeCard !== card) {
+        state.activeCard = card;
         pop.innerHTML = "";
 
         const titleEl = document.createElement("div");
@@ -1039,7 +1178,7 @@ async function initCharacterMentionsAndRefs() {
           a.href = href;
           a.textContent = m.title;
           a.addEventListener("click", (e) => {
-            closePop();
+            state.closePop();
             navigateToUrl(href, e);
           });
           li.appendChild(a);
@@ -1052,23 +1191,21 @@ async function initCharacterMentionsAndRefs() {
       positionFloatingNear(pop, card.getBoundingClientRect(), "beside");
     }
 
-    pop.addEventListener("mouseenter", () => clearTimeout(hideTimer));
-    pop.addEventListener("mouseleave", scheduleClose);
-
     galleryArticles.forEach(article => {
       article.querySelectorAll(".npc-card").forEach(card => {
         const charId = card.dataset.charId || (card.querySelector("h2, h3") && card.querySelector("h2, h3").id) || "";
-        const char = byId.get(charId);
+        const idLower = String(charId).toLowerCase();
+        const char = (pageSlug && idLower ? byKeyLower.get(pageSlug + "#" + idLower) : null) || byIdLower.get(idLower);
         if (!char || !Array.isArray(char.mentions) || char.mentions.length === 0) return;
 
         if (card.dataset.mentionsBound === "true") return;
         card.dataset.mentionsBound = "true";
         card.addEventListener("mouseenter", () => openPopFor(card, char));
-        card.addEventListener("mouseleave", scheduleClose);
+        card.addEventListener("mouseleave", () => state.scheduleClose());
         card.addEventListener("click", (e) => {
           if (e.target && e.target.closest && e.target.closest(".lightbox-wrapper, .carousel-controls, button, a")) return;
-          if (activeCard === card && pop.classList.contains("is-open")) {
-            closePop();
+          if (state.activeCard === card && pop.classList.contains("is-open")) {
+            state.closePop();
           } else {
             openPopFor(card, char);
           }
@@ -1078,16 +1215,15 @@ async function initCharacterMentionsAndRefs() {
 
     const onDocClick = (e) => {
       if (!pop.classList.contains("is-open")) return;
-      if (pop.contains(e.target) || (activeCard && activeCard.contains(e.target))) return;
-      closePop();
+      if (pop.contains(e.target) || (state.activeCard && state.activeCard.contains(e.target))) return;
+      state.closePop();
     };
     document.addEventListener("click", onDocClick);
 
     if (window.addCleanup) {
       window.addCleanup(() => {
-        clearTimeout(hideTimer);
         document.removeEventListener("click", onDocClick);
-        closePop();
+        state.closePop();
       });
     }
     return;
@@ -1110,10 +1246,7 @@ async function initCharacterMentionsAndRefs() {
   // 2a. Text auto-linking for document pages (excluding family tree where nodes are explicit)
   const docArticles = document.querySelectorAll("article:not(.npc-gallery):not(.pc-gallery):not(.family-tree-page)");
   if (docArticles.length > 0) {
-    const compiled = characters.map(c => ({
-      char: c,
-      regex: new RegExp("(?<![\\\\p{L}\\\\p{N}_])(" + c.match + ")(?![\\\\p{L}\\\\p{N}_])", "iu"),
-    }));
+    const compiled = getCompiledCharacters(characters);
     const matchedKeys = new Set();
 
     function collectTextNodes(rootEl, skipSelector) {
@@ -1262,26 +1395,10 @@ async function initCharacterMentionsAndRefs() {
 
   if (charTargets.length === 0) return;
 
-  let cardPop = document.querySelector(".char-floating-card");
-  if (!cardPop) {
-    cardPop = document.createElement("div");
-    cardPop.className = "char-floating-card";
-    document.body.appendChild(cardPop);
-  }
-
-  let cardHideTimer = null;
-
-  function closeCardPop() {
-    cardPop.classList.remove("is-open");
-  }
-
-  function scheduleCardClose() {
-    clearTimeout(cardHideTimer);
-    cardHideTimer = setTimeout(closeCardPop, 120);
-  }
+  const { cardPop, state: cardState } = getSharedCardPop();
 
   function showCardFor(refEl, char) {
-    clearTimeout(cardHideTimer);
+    clearTimeout(cardState.hideTimer);
     document.querySelectorAll(".popover.active-popover").forEach(p => p.classList.remove("active-popover"));
     cardPop.innerHTML = "";
     cardPop.classList.toggle("is-dead", Boolean(char.isDead));
@@ -1321,17 +1438,14 @@ async function initCharacterMentionsAndRefs() {
     positionFloatingNear(cardPop, refEl.getBoundingClientRect(), "above-below");
   }
 
-  cardPop.addEventListener("mouseenter", () => clearTimeout(cardHideTimer));
-  cardPop.addEventListener("mouseleave", scheduleCardClose);
-
   charTargets.forEach(({ linkEl, char }) => {
     linkEl.dataset.charBound = "true";
     linkEl.addEventListener("mouseenter", () => showCardFor(linkEl, char));
     linkEl.addEventListener("focus", () => showCardFor(linkEl, char));
-    linkEl.addEventListener("mouseleave", scheduleCardClose);
-    linkEl.addEventListener("blur", scheduleCardClose);
+    linkEl.addEventListener("mouseleave", () => cardState.scheduleClose());
+    linkEl.addEventListener("blur", () => cardState.scheduleClose());
     linkEl.addEventListener("click", (e) => {
-      closeCardPop();
+      cardState.closePop();
       if (linkEl.classList.contains("char-ref")) {
         navigateToUrl(linkEl.href, e);
       }
@@ -1340,19 +1454,21 @@ async function initCharacterMentionsAndRefs() {
 
   if (window.addCleanup) {
     window.addCleanup(() => {
-      clearTimeout(cardHideTimer);
-      closeCardPop();
+      cardState.closePop();
     });
   }
 }
 
 function runAllCharacterGallery() {
-  initCharacterGallery();
+  initCharacterCarousels();
   initCharacterMentionsAndRefs();
 }
 
-document.addEventListener("DOMContentLoaded", runAllCharacterGallery);
-document.addEventListener("nav", runAllCharacterGallery);
+if (typeof window !== "undefined" && !window.__hdCharGalleryBound) {
+  window.__hdCharGalleryBound = true;
+  document.addEventListener("DOMContentLoaded", runAllCharacterGallery);
+  document.addEventListener("nav", runAllCharacterGallery);
+}
 if (document.readyState !== "loading") {
   runAllCharacterGallery();
 }
@@ -1361,6 +1477,38 @@ if (document.readyState !== "loading") {
 export const CharacterGallery: QuartzTransformerPlugin = () => {
   return {
     name: "CharacterGallery",
+    htmlPlugins(): PluggableList {
+      return [
+        () => (tree: Root, file) => {
+          const fm = file.data?.frontmatter as Record<string, unknown> | undefined
+          const cssList = getCssClassList(fm)
+          const isNpc = cssList.includes("npc-gallery")
+          const isPc = cssList.includes("pc-gallery")
+          if (!isNpc && !isPc) return
+
+          let aliasesByHeading = new Map<string, string[]>()
+          const filePath = typeof file.data?.filePath === "string" ? file.data.filePath : ""
+          if (filePath) {
+            try {
+              const rawMd = fs.readFileSync(filePath, "utf8")
+              aliasesByHeading = extractAliasesFromMarkdown(rawMd, isPc)
+            } catch {
+              // Ignore unreadable paths; decline name from heading alone
+            }
+          }
+
+          const rawSlug = file.data?.slug
+          const slug = rawSlug ? simplifySlug(rawSlug as FullSlug) : ""
+          ;(file.data as Record<string, unknown>).hdCharacters = extractCharactersFromGallery(
+            tree,
+            slug,
+            isPc,
+            aliasesByHeading,
+          )
+          transformCharacterGalleryTree(tree, isPc)
+        },
+      ]
+    },
     externalResources() {
       return {
         css: [
