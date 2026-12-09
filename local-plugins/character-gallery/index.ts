@@ -1167,6 +1167,7 @@ function getSharedMentionsPop() {
   }
   if (!window.__hdCharMentionsState) {
     const state = {
+      el: pop,
       hideTimer: null,
       repositionRaf: null,
       activeCard: null,
@@ -1180,7 +1181,12 @@ function getSharedMentionsPop() {
           cancelAnimationFrame(state.repositionRaf);
           state.repositionRaf = null;
         }
-        pop.classList.remove("is-open", "is-pinned");
+        if (state.el) {
+          state.el.classList.remove("is-open", "is-pinned");
+        }
+        document.querySelectorAll(".char-mentions-popover.is-open").forEach((el) => {
+          el.classList.remove("is-open", "is-pinned");
+        });
         state.activeCard = null;
         state.isPinned = false;
       },
@@ -1193,6 +1199,8 @@ function getSharedMentionsPop() {
       },
     };
     window.__hdCharMentionsState = state;
+  } else {
+    window.__hdCharMentionsState.el = pop;
   }
   if (pop.dataset.hdPopBound !== "true") {
     pop.dataset.hdPopBound = "true";
@@ -1211,12 +1219,18 @@ function getSharedCardPop() {
   }
   if (!window.__hdCharCardState) {
     const state = {
+      el: cardPop,
       hideTimer: null,
       activeAnchor: null,
       closePop: () => {
         clearTimeout(state.hideTimer);
         state.hideTimer = null;
-        cardPop.classList.remove("is-open");
+        if (state.el) {
+          state.el.classList.remove("is-open");
+        }
+        document.querySelectorAll(".char-floating-card.is-open").forEach((el) => {
+          el.classList.remove("is-open");
+        });
         state.activeAnchor = null;
       },
       scheduleClose: () => {
@@ -1227,6 +1241,8 @@ function getSharedCardPop() {
       },
     };
     window.__hdCharCardState = state;
+  } else {
+    window.__hdCharCardState.el = cardPop;
   }
   if (cardPop.dataset.hdPopBound !== "true") {
     cardPop.dataset.hdPopBound = "true";
@@ -1354,67 +1370,6 @@ async function initCharacterMentionsAndRefs() {
         });
       });
     });
-
-    const onDocClick = (e) => {
-      if (!pop.classList.contains("is-open")) return;
-      if (pop.contains(e.target) || (state.activeCard && state.activeCard.contains(e.target))) return;
-      state.closePop();
-    };
-    const onDocKeydown = (e) => {
-      if (e.key === "Escape") state.closePop();
-    };
-    const onScroll = (e) => {
-      const targetEl = getTargetElement(e.target);
-      if (targetEl && pop.contains(targetEl)) return;
-      if (!pop.classList.contains("is-open")) return;
-      if (!state.isPinned) {
-        state.closePop();
-        return;
-      }
-      if (state.repositionRaf === null) {
-        state.repositionRaf = requestAnimationFrame(() => {
-          state.repositionRaf = null;
-          if (!state.activeCard || !state.activeCard.isConnected || !pop.classList.contains("is-open")) {
-            state.closePop();
-            return;
-          }
-          const rect = state.activeCard.getBoundingClientRect();
-          if (shouldClosePinnedOnScroll(rect, state.startTop, state.startLeft)) {
-            state.closePop();
-            return;
-          }
-          positionFloatingNear(pop, rect, "beside");
-        });
-      }
-    };
-    const onResize = () => {
-      if (pop.classList.contains("is-open")) state.closePop();
-    };
-    const onVisibility = () => {
-      if (document.hidden && pop.classList.contains("is-open")) state.closePop();
-    };
-    const onCloseOther = (e) => {
-      if (e && e.detail && e.detail.source !== "mentions") state.closePop();
-    };
-
-    document.addEventListener("click", onDocClick);
-    document.addEventListener("keydown", onDocKeydown);
-    document.addEventListener("scroll", onScroll, { passive: true, capture: true });
-    window.addEventListener("resize", onResize);
-    document.addEventListener("visibilitychange", onVisibility);
-    document.addEventListener("hd:close-popovers", onCloseOther);
-
-    if (window.addCleanup) {
-      window.addCleanup(() => {
-        document.removeEventListener("click", onDocClick);
-        document.removeEventListener("keydown", onDocKeydown);
-        document.removeEventListener("scroll", onScroll, true);
-        window.removeEventListener("resize", onResize);
-        document.removeEventListener("visibilitychange", onVisibility);
-        document.removeEventListener("hd:close-popovers", onCloseOther);
-        state.closePop();
-      });
-    }
     return;
   }
 
@@ -1599,6 +1554,11 @@ async function initCharacterMentionsAndRefs() {
       const img = document.createElement("img");
       img.src = base + char.img;
       img.alt = char.name;
+      img.addEventListener("load", () => {
+        if (cardState.activeAnchor === refEl && cardPop.classList.contains("is-open") && refEl.isConnected) {
+          positionFloatingNear(cardPop, refEl.getBoundingClientRect(), "above-below");
+        }
+      });
       cardPop.appendChild(img);
     } else {
       const placeholder = document.createElement("div");
@@ -1643,49 +1603,30 @@ async function initCharacterMentionsAndRefs() {
       }
     });
   });
+}
 
-  const onCardScroll = (e) => {
-    if (!cardPop.classList.contains("is-open")) return;
-    const targetEl = getTargetElement(e.target);
-    if (targetEl && cardPop.contains(targetEl)) return;
-    cardState.closePop();
-  };
-  const onCardClick = (e) => {
-    if (!cardPop.classList.contains("is-open")) return;
-    if (cardPop.contains(e.target) || (cardState.activeAnchor && cardState.activeAnchor.contains(e.target))) return;
-    cardState.closePop();
-  };
-  const onCardKeydown = (e) => {
-    if (e.key === "Escape") cardState.closePop();
-  };
-  const onCardResize = () => {
-    if (cardPop.classList.contains("is-open")) cardState.closePop();
-  };
-  const onCardVisibility = () => {
-    if (document.hidden && cardPop.classList.contains("is-open")) cardState.closePop();
-  };
-  const onCardCloseOther = (e) => {
-    if (e && e.detail && e.detail.source !== "char-card") cardState.closePop();
-  };
+function getLiveMentionsPop() {
+  const mState = window.__hdCharMentionsState;
+  if (mState && mState.el && mState.el.isConnected) return mState.el;
+  return document.querySelector(".char-mentions-popover");
+}
 
-  document.addEventListener("scroll", onCardScroll, { passive: true, capture: true });
-  document.addEventListener("click", onCardClick);
-  document.addEventListener("keydown", onCardKeydown);
-  window.addEventListener("resize", onCardResize);
-  document.addEventListener("visibilitychange", onCardVisibility);
-  document.addEventListener("hd:close-popovers", onCardCloseOther);
+function getLiveCardPop() {
+  const cState = window.__hdCharCardState;
+  if (cState && cState.el && cState.el.isConnected) return cState.el;
+  return document.querySelector(".char-floating-card");
+}
 
-  if (window.addCleanup) {
-    window.addCleanup(() => {
-      document.removeEventListener("scroll", onCardScroll, true);
-      document.removeEventListener("click", onCardClick);
-      document.removeEventListener("keydown", onCardKeydown);
-      window.removeEventListener("resize", onCardResize);
-      document.removeEventListener("visibilitychange", onCardVisibility);
-      document.removeEventListener("hd:close-popovers", onCardCloseOther);
-      cardState.closePop();
-    });
+function closeAllCharPopovers() {
+  if (window.__hdCharMentionsState && typeof window.__hdCharMentionsState.closePop === "function") {
+    window.__hdCharMentionsState.closePop();
   }
+  if (window.__hdCharCardState && typeof window.__hdCharCardState.closePop === "function") {
+    window.__hdCharCardState.closePop();
+  }
+  document
+    .querySelectorAll(".char-mentions-popover.is-open, .char-floating-card.is-open")
+    .forEach((el) => el.classList.remove("is-open", "is-pinned"));
 }
 
 function runAllCharacterGallery() {
@@ -1695,24 +1636,103 @@ function runAllCharacterGallery() {
 
 if (typeof window !== "undefined" && !window.__hdCharGalleryBound) {
   window.__hdCharGalleryBound = true;
-  document.addEventListener(
-    "scroll",
-    (e) => {
-      const targetEl = getTargetElement(e.target);
-      if (
-        targetEl &&
+
+  const handleGlobalScroll = (e) => {
+    const targetEl = getTargetElement(e && e.target);
+    const mState = window.__hdCharMentionsState;
+    const cState = window.__hdCharCardState;
+    const mPop = getLiveMentionsPop();
+    const cPop = getLiveCardPop();
+
+    const scrollingInsideMentions = Boolean(targetEl && mPop && mPop.contains(targetEl));
+    const scrollingInsideScrollablePop = Boolean(
+      targetEl &&
         typeof targetEl.closest === "function" &&
-        targetEl.closest(".char-mentions-popover, .char-floating-card, .divination-popover, .popover")
-      ) {
-        return;
-      }
+        targetEl.closest(".char-mentions-popover, .divination-popover, .popover"),
+    );
+
+    if (!scrollingInsideScrollablePop) {
       window.__hdLastPageScrollAt = Date.now();
       document.querySelectorAll(".popover.active-popover").forEach((p) => p.classList.remove("active-popover"));
-    },
-    { passive: true, capture: true },
-  );
+      if (cPop && cPop.classList.contains("is-open")) {
+        if (cState) {
+          cState.closePop();
+        } else {
+          cPop.classList.remove("is-open");
+        }
+      }
+    }
+
+    if (!scrollingInsideMentions && mState && mPop && mPop.classList.contains("is-open")) {
+      if (!mState.isPinned) {
+        mState.closePop();
+      } else if (mState.repositionRaf === null) {
+        mState.repositionRaf = requestAnimationFrame(() => {
+          mState.repositionRaf = null;
+          const livePop = getLiveMentionsPop();
+          if (
+            !mState.activeCard ||
+            !mState.activeCard.isConnected ||
+            !livePop ||
+            !livePop.classList.contains("is-open")
+          ) {
+            mState.closePop();
+            return;
+          }
+          const rect = mState.activeCard.getBoundingClientRect();
+          if (shouldClosePinnedOnScroll(rect, mState.startTop, mState.startLeft)) {
+            mState.closePop();
+            return;
+          }
+          positionFloatingNear(livePop, rect, "beside");
+        });
+      }
+    }
+  };
+
+  document.addEventListener("scroll", handleGlobalScroll, { passive: true, capture: true });
+  window.addEventListener("scroll", handleGlobalScroll, { passive: true });
+  document.addEventListener("click", (e) => {
+    const mState = window.__hdCharMentionsState;
+    const mPop = getLiveMentionsPop();
+    if (mPop && mPop.classList.contains("is-open")) {
+      if (!mPop.contains(e.target) && !(mState && mState.activeCard && mState.activeCard.contains(e.target))) {
+        if (mState) mState.closePop();
+        else mPop.classList.remove("is-open", "is-pinned");
+      }
+    }
+
+    const cState = window.__hdCharCardState;
+    const cPop = getLiveCardPop();
+    if (cPop && cPop.classList.contains("is-open")) {
+      if (!cPop.contains(e.target) && !(cState && cState.activeAnchor && cState.activeAnchor.contains(e.target))) {
+        if (cState) cState.closePop();
+        else cPop.classList.remove("is-open");
+      }
+    }
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") closeAllCharPopovers();
+  });
+  window.addEventListener("resize", closeAllCharPopovers);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) closeAllCharPopovers();
+  });
+  document.addEventListener("hd:close-popovers", (e) => {
+    const src = e && e.detail ? e.detail.source : undefined;
+    if (src !== "mentions" && window.__hdCharMentionsState) {
+      window.__hdCharMentionsState.closePop();
+    }
+    if (src !== "char-card" && window.__hdCharCardState) {
+      window.__hdCharCardState.closePop();
+    }
+  });
+  document.addEventListener("prenav", closeAllCharPopovers);
   document.addEventListener("DOMContentLoaded", runAllCharacterGallery);
-  document.addEventListener("nav", runAllCharacterGallery);
+  document.addEventListener("nav", () => {
+    closeAllCharPopovers();
+    runAllCharacterGallery();
+  });
 }
 if (document.readyState !== "loading") {
   runAllCharacterGallery();

@@ -10,10 +10,15 @@ async function mouseEnterHandler(
   this: HTMLAnchorElement,
   { clientX, clientY }: { clientX: number; clientY: number },
 ) {
-  const link = (activeAnchor = this)
-  if (link.dataset.noPopover === "true") {
+  if (this.dataset.noPopover === "true") {
     return
   }
+  const lastScrollAt =
+    (window as unknown as { __hdLastPageScrollAt?: number }).__hdLastPageScrollAt || 0
+  if (lastScrollAt > 0 && Date.now() - lastScrollAt < 240) {
+    return
+  }
+  const link = (activeAnchor = this)
 
   async function setPosition(popoverElement: HTMLElement) {
     const { x, y } = await computePosition(link, popoverElement, {
@@ -141,6 +146,25 @@ function setupPopovers() {
     })
   }
 }
+
+function onPopoverPageScroll(e: Event) {
+  const target = e.target
+  if (target instanceof Element && target.closest(".popover")) {
+    return
+  }
+  clearActivePopover()
+}
+
+document.addEventListener("scroll", onPopoverPageScroll, { passive: true, capture: true })
+window.addEventListener("scroll", onPopoverPageScroll, { passive: true })
+window.addEventListener("resize", clearActivePopover)
+document.addEventListener("prenav", clearActivePopover)
+document.addEventListener("hd:close-popovers", clearActivePopover)
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    clearActivePopover()
+  }
+})
 
 document.addEventListener("nav", setupPopovers)
 document.addEventListener("render", setupPopovers)
