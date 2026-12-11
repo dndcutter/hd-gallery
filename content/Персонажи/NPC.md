@@ -1,7 +1,7 @@
 ---
 tags:
 создал заметку: 2025-02-27 13:40
-изменено: 2026-12-05T17:05:40+08:00
+изменено: 2026-12-11T15:58:47+08:00
 cssclasses:
   - npc-gallery
 ---
@@ -42,7 +42,7 @@ cssclasses:
 ### Призрачные танцоры
 *Вечный вальс руин*
 
-![[spectral-dancers.webp]]
+![[spectral-dancers.png]]
 
 # Поместье Теней
 
@@ -93,15 +93,15 @@ cssclasses:
 
 ### Прислуга дома
 *Незаметные работники залов*
-![[shadow-servant.webp]]
+![[shadow-servant.png]]
 
 ### Стража дома
 *Суровые рыцари*
-![[shadow-guard.webp]]
+![[shadow-guard.png]]
 
 ### Салотсов
 *Бес-торговец*
-![[Salotsov.webp]]
+![[salotsov.png]]
 
 ### Танцоры
 *Незваные гости бала*
