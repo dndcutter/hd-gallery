@@ -14,6 +14,10 @@ import { FilePath, joinSegments, slugifyFilePath } from "../../quartz/util/path"
 export const DEFAULT_MIN_BYTES = 150 * 1024
 export const DEFAULT_MAX_DIMENSION = 1200
 export const DEFAULT_QUALITY = 82
+export const DEFAULT_FULL_QUALITY = 95
+
+export type ImageFullMode = "webp" | "original"
+export const DEFAULT_FULL_MODE: ImageFullMode = "webp"
 
 const RASTER_EXT_RE = /\.(png|jpe?g)$/i
 const EXTERNAL_URL_RE = /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i
@@ -22,6 +26,8 @@ export interface ImageOptimizeOptions {
   minBytes?: number
   maxDimension?: number
   quality?: number
+  fullQuality?: number
+  fullMode?: ImageFullMode
 }
 
 export interface ImageOptimizeEmitterOptions extends ImageOptimizeOptions {
@@ -34,11 +40,19 @@ interface RasterLookup {
   uniqueBasenames: Set<string>
 }
 
-export function toWebpPath(rawPath: string): string {
+function replaceRasterExtension(rawPath: string, nextExt: string): string {
   const match = rawPath.match(/^([^?#]+)([?#].*)?$/)
   if (!match) return rawPath
   const [, base, suffix = ""] = match
-  return `${base.replace(RASTER_EXT_RE, ".webp")}${suffix}`
+  return `${base.replace(RASTER_EXT_RE, nextExt)}${suffix}`
+}
+
+export function toWebpPath(rawPath: string): string {
+  return replaceRasterExtension(rawPath, ".webp")
+}
+
+export function toFullWebpPath(rawPath: string): string {
+  return replaceRasterExtension(rawPath, ".full.webp")
 }
 
 function getIgnoreList(rawPatterns: unknown): string[] {
@@ -103,14 +117,18 @@ async function buildRasterLookup(
   return { slugs, rawPaths, uniqueBasenames }
 }
 
-function rewriteImageUrl(raw: string, lookup: RasterLookup): string {
+function resolveRasterTarget(
+  raw: string,
+  lookup: RasterLookup,
+  fullMode: ImageFullMode,
+): { preview: string; full: string } | null {
   const trimmed = raw.trim()
-  if (!trimmed || EXTERNAL_URL_RE.test(trimmed)) return raw
+  if (!trimmed || EXTERNAL_URL_RE.test(trimmed)) return null
 
   const parts = trimmed.match(/^([^?#]+)([?#].*)?$/)
-  if (!parts) return raw
+  if (!parts) return null
   const urlPath = parts[1]
-  if (!RASTER_EXT_RE.test(urlPath)) return raw
+  if (!RASTER_EXT_RE.test(urlPath)) return null
 
   let decoded = urlPath
   try {
@@ -121,7 +139,7 @@ function rewriteImageUrl(raw: string, lookup: RasterLookup): string {
 
   const normalized = decoded.replace(/\\/g, "/").toLowerCase()
   const cleanRel = normalized.replace(/^(?:\.\.?\/)+|^\/+/, "")
-  if (!cleanRel) return raw
+  if (!cleanRel) return null
 
   const matchesSlug =
     lookup.slugs.has(cleanRel) ||
@@ -132,8 +150,11 @@ function rewriteImageUrl(raw: string, lookup: RasterLookup): string {
   const cleanBase = path.posix.basename(cleanRel)
   const matchesUniqueBase = !cleanRel.includes("/") && lookup.uniqueBasenames.has(cleanBase)
 
-  if (!matchesSlug && !matchesUniqueBase) return raw
-  return toWebpPath(trimmed)
+  if (!matchesSlug && !matchesUniqueBase) return null
+  return {
+    preview: toWebpPath(trimmed),
+    full: fullMode === "original" ? trimmed : toFullWebpPath(trimmed),
+  }
 }
 
 function walkElements(nodes: RootContent[], visitor: (el: Element) => void): void {
@@ -146,8 +167,113 @@ function walkElements(nodes: RootContent[], visitor: (el: Element) => void): voi
   }
 }
 
+const lightboxFullScript = `
+(function () {
+  if (typeof window === "undefined" || typeof document === "undefined") return;
+  if (window.__hdLightboxFullBound) return;
+  window.__hdLightboxFullBound = true;
+
+  let activeSeq = 0;
+  const loadedFullUrls = new Set();
+
+  function cancelPending() {
+    activeSeq += 1;
+  }
+
+  function resolveFullUrl(imgEl) {
+    const raw = imgEl.getAttribute("data-full-src");
+    if (!raw) return "";
+    const trimmed = raw.trim();
+    if (!trimmed) return "";
+
+    try {
+      if (
+        trimmed.startsWith("/") ||
+        trimmed.startsWith("//") ||
+        /^[a-z][a-z0-9+.-]*:/i.test(trimmed)
+      ) {
+        return new URL(trimmed, window.location.href).href;
+      }
+
+      const parts = trimmed.match(/^([^?#]+)([?#].*)?$/);
+      const rawPath = parts ? parts[1] : trimmed;
+      const suffix = parts && parts[2] ? parts[2] : "";
+      const normalized = rawPath.replace(/\\\\/g, "/");
+      const slashIdx = normalized.lastIndexOf("/");
+      const fileName = slashIdx >= 0 ? normalized.slice(slashIdx + 1) : normalized;
+      if (!fileName) return "";
+
+      const base = imgEl.currentSrc || imgEl.src || window.location.href;
+      return new URL(fileName + suffix, base).href;
+    } catch {
+      return "";
+    }
+  }
+
+  document.addEventListener("click", (e) => {
+    const target = e.target;
+    if (!target || typeof target.closest !== "function") return;
+
+    const wrapper = target.closest(".lightbox-wrapper");
+    if (wrapper) {
+      cancelPending();
+
+      const imgEl = wrapper.querySelector(".lightbox-image") || wrapper.querySelector("img");
+      const modal = document.querySelector(".lightbox-modal");
+      const modalImg = modal ? modal.querySelector("img") : null;
+      if (!imgEl || !modal || !modalImg || !modal.classList.contains("active")) return;
+
+      const fullUrl = resolveFullUrl(imgEl);
+      if (!fullUrl || fullUrl === modalImg.src) return;
+
+      if (loadedFullUrls.has(fullUrl)) {
+        modalImg.src = fullUrl;
+        return;
+      }
+
+      const seq = activeSeq;
+      const loader = new Image();
+      loader.decoding = "async";
+
+      const applyLoaded = () => {
+        if (seq !== activeSeq || !modal.isConnected || !modal.classList.contains("active")) return;
+        loadedFullUrls.add(fullUrl);
+        modalImg.src = fullUrl;
+      };
+
+      loader.onload = () => {
+        if (typeof loader.decode === "function") {
+          loader.decode().catch(() => {}).then(applyLoaded);
+        } else {
+          applyLoaded();
+        }
+      };
+
+      loader.src = fullUrl;
+      return;
+    }
+
+    if (
+      target.closest(".lightbox-close") ||
+      (target.classList && target.classList.contains("lightbox-modal"))
+    ) {
+      cancelPending();
+    }
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") cancelPending();
+  });
+
+  document.addEventListener("prenav", cancelPending);
+  document.addEventListener("nav", cancelPending);
+})();
+`
+
+/** Rewrites large raster images to preview `.webp` with `data-full-src` and upgrades the lightbox on click. */
 export const ImageOptimize: QuartzTransformerPlugin<ImageOptimizeOptions> = (opts) => {
   const minBytes = opts?.minBytes ?? DEFAULT_MIN_BYTES
+  const fullMode = opts?.fullMode ?? DEFAULT_FULL_MODE
   let lookupCache: { key: string; at: number; promise: Promise<RasterLookup> } | null = null
 
   return {
@@ -173,19 +299,36 @@ export const ImageOptimize: QuartzTransformerPlugin<ImageOptimizeOptions> = (opt
 
           walkElements(tree.children, (el) => {
             if (el.tagName !== "img" || !el.properties) return
+            let fullFromSrc = false
             for (const propName of ["src", "data-src", "dataSrc"] as const) {
               const val = el.properties[propName]
-              if (typeof val === "string") {
-                const updated = rewriteImageUrl(val, lookup)
-                if (updated !== val) {
-                  el.properties[propName] = updated
-                }
+              if (typeof val !== "string") continue
+              const resolved = resolveRasterTarget(val, lookup, fullMode)
+              if (!resolved) continue
+              el.properties[propName] = resolved.preview
+              if (propName === "src") {
+                el.properties["data-full-src"] = resolved.full
+                fullFromSrc = true
+              } else if (!fullFromSrc && !el.properties["data-full-src"]) {
+                el.properties["data-full-src"] = resolved.full
               }
             }
           })
         },
       ]
       return plugins
+    },
+    externalResources() {
+      return {
+        js: [
+          {
+            loadTime: "afterDOMReady",
+            contentType: "inline",
+            script: lightboxFullScript,
+          },
+        ],
+        additionalHead: [],
+      }
     },
   }
 }
@@ -204,42 +347,98 @@ async function collectEmitted(
   return await res
 }
 
-async function convertRasterToPublicWebp(
+interface EmittedRasterResult {
+  emittedFiles: FilePath[]
+  removedFiles: FilePath[]
+}
+
+function applyRasterResult(emitted: Set<FilePath>, result: EmittedRasterResult): void {
+  for (const removed of result.removedFiles) {
+    emitted.delete(removed)
+  }
+  for (const added of result.emittedFiles) {
+    emitted.add(added)
+  }
+}
+
+async function convertRasterToPublicAssets(
   directory: string,
   outputDir: string,
   fp: FilePath,
-  maxDimension: number,
-  quality: number,
-): Promise<{ origDest: FilePath; webpDest: FilePath }> {
+  options: {
+    maxDimension: number
+    quality: number
+    fullQuality: number
+    fullMode: ImageFullMode
+  },
+): Promise<EmittedRasterResult> {
   const srcFull = path.join(directory, fp)
   const origSlug = slugifyFilePath(fp)
-  const webpSlug = toWebpPath(origSlug)
+  const previewDest = joinSegments(outputDir, toWebpPath(origSlug)) as FilePath
+  const fullWebpDest = joinSegments(outputDir, toFullWebpPath(origSlug)) as FilePath
   const origDest = joinSegments(outputDir, origSlug) as FilePath
-  const webpDest = joinSegments(outputDir, webpSlug) as FilePath
 
-  const webpBuffer = await sharp(srcFull)
+  const srcBuffer = await fs.promises.readFile(srcFull)
+  await fs.promises.mkdir(path.dirname(previewDest), { recursive: true })
+
+  const previewPromise = sharp(srcBuffer)
     .rotate()
     .resize({
-      width: maxDimension,
-      height: maxDimension,
+      width: options.maxDimension,
+      height: options.maxDimension,
       fit: "inside",
       withoutEnlargement: true,
     })
-    .webp({ quality })
+    .webp({ quality: options.quality })
     .toBuffer()
 
-  await fs.promises.mkdir(path.dirname(webpDest), { recursive: true })
-  await fs.promises.writeFile(webpDest, webpBuffer)
-  await fs.promises.rm(origDest, { force: true })
+  if (options.fullMode === "webp") {
+    const fullPromise = sharp(srcBuffer)
+      .rotate()
+      .webp({
+        quality: options.fullQuality,
+        alphaQuality: 100,
+        smartSubsample: true,
+      })
+      .toBuffer()
 
-  return { origDest, webpDest }
+    const [previewBuffer, fullBuffer] = await Promise.all([previewPromise, fullPromise])
+    await Promise.all([
+      fs.promises.writeFile(previewDest, previewBuffer),
+      fs.promises.writeFile(fullWebpDest, fullBuffer),
+      fs.promises.rm(origDest, { force: true }),
+    ])
+    return {
+      emittedFiles: [previewDest, fullWebpDest],
+      removedFiles: [origDest],
+    }
+  }
+
+  const previewBuffer = await previewPromise
+  const writes: Promise<unknown>[] = [
+    fs.promises.writeFile(previewDest, previewBuffer),
+    fs.promises.rm(fullWebpDest, { force: true }),
+  ]
+  if (!fs.existsSync(origDest)) {
+    writes.push(fs.promises.writeFile(origDest, srcBuffer))
+  }
+  await Promise.all(writes)
+
+  return {
+    emittedFiles: [previewDest, origDest],
+    removedFiles: [fullWebpDest],
+  }
 }
 
+/** Emits preview `.webp` files alongside full-resolution assets (`webp` or `original`). */
 export const ImageOptimizeEmitter: QuartzEmitterPlugin<ImageOptimizeEmitterOptions> = (opts) => {
   const minBytes = opts?.minBytes ?? DEFAULT_MIN_BYTES
   const maxDimension = opts?.maxDimension ?? DEFAULT_MAX_DIMENSION
   const quality = opts?.quality ?? DEFAULT_QUALITY
+  const fullQuality = opts?.fullQuality ?? DEFAULT_FULL_QUALITY
+  const fullMode = opts?.fullMode ?? DEFAULT_FULL_MODE
   const baseAssets = opts?.baseAssets
+  const convertOpts = { maxDimension, quality, fullQuality, fullMode }
 
   return {
     name: "ImageOptimizeEmitter",
@@ -255,15 +454,13 @@ export const ImageOptimizeEmitter: QuartzEmitterPlugin<ImageOptimizeEmitterOptio
       const largeRasters = await findLargeRasterAssets(ctx.argv.directory, ignorePatterns, minBytes)
 
       for (const fp of largeRasters) {
-        const { origDest, webpDest } = await convertRasterToPublicWebp(
+        const result = await convertRasterToPublicAssets(
           ctx.argv.directory,
           ctx.argv.output,
           fp,
-          maxDimension,
-          quality,
+          convertOpts,
         )
-        emitted.delete(origDest)
-        emitted.add(webpDest)
+        applyRasterResult(emitted, result)
       }
 
       return Array.from(emitted)
@@ -288,23 +485,26 @@ export const ImageOptimizeEmitter: QuartzEmitterPlugin<ImageOptimizeEmitterOptio
 
       for (const ev of rasterChanges) {
         const origSlug = slugifyFilePath(ev.path)
-        const webpDest = joinSegments(ctx.argv.output, toWebpPath(origSlug)) as FilePath
+        const previewDest = joinSegments(ctx.argv.output, toWebpPath(origSlug)) as FilePath
+        const fullWebpDest = joinSegments(ctx.argv.output, toFullWebpPath(origSlug)) as FilePath
 
         if (ev.type === "delete" || !largeRasterSet.has(ev.path)) {
-          await fs.promises.rm(webpDest, { force: true })
-          emitted.delete(webpDest)
+          await Promise.all([
+            fs.promises.rm(previewDest, { force: true }),
+            fs.promises.rm(fullWebpDest, { force: true }),
+          ])
+          emitted.delete(previewDest)
+          emitted.delete(fullWebpDest)
           continue
         }
 
-        const { origDest, webpDest: written } = await convertRasterToPublicWebp(
+        const result = await convertRasterToPublicAssets(
           ctx.argv.directory,
           ctx.argv.output,
           ev.path,
-          maxDimension,
-          quality,
+          convertOpts,
         )
-        emitted.delete(origDest)
-        emitted.add(written)
+        applyRasterResult(emitted, result)
       }
 
       return Array.from(emitted)
