@@ -1,7 +1,7 @@
 ---
 tags:
 создал заметку: 2025-02-27 13:40
-изменено: 2026-12-11T15:58:47+08:00
+изменено: 2026-12-15T22:07:19+08:00
 cssclasses:
   - npc-gallery
 ---
@@ -11,11 +11,11 @@ cssclasses:
 
 ### Бисилла Корвинар-Данос
 *Наследница поместья*
-![[byscilla-corvinarus.webp]]
+![[byscilla-corvinarus.png]]
 
 ### Орвиндер Данос
 *Муж Бисиллы*
-![[orvinder-danos.webp]]
+![[orvinder-danos.png]]
 
 ### Дариус Корвинар
 *Прежний лорд дома, хозяин поместья*
@@ -33,15 +33,14 @@ cssclasses:
 
 ### Духи
 *Призраки обеденного зала*
-![[arcane-wraith.webp]]
+![[arcane-wraith.png]]
 
 ### Привязанные
 *Твари, прячущиеся в стенах*
-![[housebound.webp]]
+![[housebound.png]]
 
 ### Призрачные танцоры
 *Вечный вальс руин*
-
 ![[spectral-dancers.png]]
 
 # Поместье Теней
@@ -50,46 +49,46 @@ cssclasses:
 
 ### Вивесна
 *Леди дома, супруга лорда*
-![[vivesna.webp]]
+![[vivesna.png]]
 
 ### Ваксиллус
 *Сын Вивесны*
-![[vaxillus.webp]]
+![[vaxillus.png]]
 
 ### Востолас
 *Архивариус*
-![[vostolas.webp]]
-![[vostolas-2.webp|960]]
+![[vostolas.png]]
+![[vostolas-2.png]]
 
 ### Крин Корвинар
 *Лорд дома, хозяин поместья*
-![[kryn-corvinarus.webp|614]]
+![[kryn-corvinarus.png]]
 
 ### ~~Лирант~~
 *Скульптор дома*
-![[lyranth.webp]]
+![[lyranth.png]]
 
 ### Тимнас
 *Смотритель садов*
-![[tymnas.webp]]
+![[tymnas.png]]
 
 ### Таэда Редстоун
 *Художница*
 
 ### Уск Умбердел
 *Главный дворецкий*
-![[usk.webp]]
+![[usk-shadeward.png]]
 
 
 ## Существа
 
 ### ~~Ворон~~
 *Похититель косы в роще*
-![[scorncrow.webp]]
+![[scorncrow.png]]
 
 ### Лабиринтники
 *Монстры живой изгороди*
-![[mazebound.webp]]
+![[mazebound.png]]
 
 ### Прислуга дома
 *Незаметные работники залов*
@@ -105,7 +104,7 @@ cssclasses:
 
 ### Танцоры
 *Незваные гости бала*
-![[boneless-dancer.webp]]
+![[boneless-dancer.png]]
 
 
 # Поместье Фей
