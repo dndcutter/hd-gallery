@@ -100,7 +100,7 @@
     max-width: 100% !important;
     height: 260px !important;
     object-fit: cover !important;
-    object-position: top center !important;
+    object-position: var(--portrait-pos, top center) !important;
     border-radius: 90px 90px 6px 6px !important; /* Готическая арка */
     border: 1.5px solid var(--manor-gold-soft) !important;
     margin: 0 auto !important;

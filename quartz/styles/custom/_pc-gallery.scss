@@ -119,7 +119,7 @@
     max-width: 100% !important;
     height: 310px !important;
     object-fit: cover !important;
-    object-position: top center !important;
+    object-position: var(--portrait-pos, top center) !important;
     border-radius: 110px 110px 8px 8px !important;
     border: 1.8px solid var(--manor-gold) !important;
     margin: 0 auto !important;

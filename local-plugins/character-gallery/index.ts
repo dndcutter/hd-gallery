@@ -19,9 +19,131 @@ export interface CharacterEntry {
   name: string
   role: string
   img: string
+  imgPos?: string
   isDead: boolean
   match: string
   mentions: MentionRef[]
+}
+
+export interface PortraitPositionParseResult {
+  objectPosition: string
+  cleanAlt: string
+}
+
+type AxisToken = {
+  axis: "x" | "y" | "pct"
+  pct: number
+}
+
+const IMAGE_FILE_EXT_RE = /\.(?:png|jpe?g|webp|gif|bmp|svg|avif|jxl)$/i
+
+function formatPct(n: number): string {
+  const clamped = Math.min(100, Math.max(0, n))
+  return `${Number(clamped.toFixed(2))}%`
+}
+
+function parseSingleAxisToken(rawToken: string): AxisToken | null {
+  const tok = rawToken.trim().toLowerCase()
+  if (!tok) return null
+
+  const pctMatch = tok.match(/^(\d+(?:\.\d+)?)%$/)
+  if (pctMatch) {
+    const val = Number(pctMatch[1])
+    if (Number.isFinite(val) && val >= 0 && val <= 100) {
+      return { axis: "pct", pct: val }
+    }
+    return null
+  }
+
+  const stepHMatch = tok.match(/^(\d+(?:\.\d+)?)h$/)
+  if (stepHMatch) {
+    const step = Number(stepHMatch[1])
+    if (Number.isFinite(step) && step >= 0 && step <= 10) {
+      return { axis: "y", pct: step * 10 }
+    }
+    return null
+  }
+
+  const stepWMatch = tok.match(/^(\d+(?:\.\d+)?)w$/)
+  if (stepWMatch) {
+    const step = Number(stepWMatch[1])
+    if (Number.isFinite(step) && step >= 0 && step <= 10) {
+      return { axis: "x", pct: step * 10 }
+    }
+    return null
+  }
+
+  return null
+}
+
+function parsePositionSpec(rawSpec: string): string | null {
+  const trimmed = rawSpec.trim()
+  if (!trimmed || IMAGE_FILE_EXT_RE.test(trimmed)) return null
+
+  const parts = trimmed
+    .split(/[\s,]+/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+
+  if (parts.length === 1) {
+    const t = parseSingleAxisToken(parts[0])
+    if (!t) return null
+    if (t.axis === "x") {
+      return `${formatPct(t.pct)} 0%`
+    }
+    return `50% ${formatPct(t.pct)}`
+  }
+
+  if (parts.length === 2) {
+    const t1 = parseSingleAxisToken(parts[0])
+    const t2 = parseSingleAxisToken(parts[1])
+    if (!t1 || !t2) return null
+
+    if (t1.axis === "x" && t2.axis === "x") return null
+    if (t1.axis === "y" && t2.axis === "y") return null
+
+    if (t1.axis === "x") {
+      return `${formatPct(t1.pct)} ${formatPct(t2.pct)}`
+    }
+    if (t2.axis === "x") {
+      return `${formatPct(t2.pct)} ${formatPct(t1.pct)}`
+    }
+    if (t1.axis === "y") {
+      return `${formatPct(t2.pct)} ${formatPct(t1.pct)}`
+    }
+    if (t2.axis === "y") {
+      return `${formatPct(t1.pct)} ${formatPct(t2.pct)}`
+    }
+    return `${formatPct(t1.pct)} ${formatPct(t2.pct)}`
+  }
+
+  return null
+}
+
+/**
+ * Parses numeric portrait crop focal position from image alt/parameter text
+ * (e.g. `85%`, `8h`, `30% 85%`, `Портрет|90%`).
+ */
+export function parsePortraitPosition(rawAlt: string): PortraitPositionParseResult | null {
+  const trimmed = rawAlt.trim()
+  if (!trimmed) return null
+
+  const direct = parsePositionSpec(trimmed)
+  if (direct) {
+    return { objectPosition: direct, cleanAlt: "" }
+  }
+
+  const pipeParts = trimmed.split(/\\?\|/)
+  if (pipeParts.length >= 2) {
+    const lastPart = pipeParts[pipeParts.length - 1] ?? ""
+    const trailingPos = parsePositionSpec(lastPart)
+    if (trailingPos) {
+      const cleanAlt = pipeParts.slice(0, -1).join("|").trim()
+      return { objectPosition: trailingPos, cleanAlt }
+    }
+  }
+
+  return null
 }
 
 const GENERIC_CATEGORY_NAMES = new Set(["духи", "привязанные", "ворон", "лабиринтники", "танцоры"])
@@ -277,12 +399,70 @@ function normalizeRootAssetUrl(pageSlug: string, rawSrc: string): string {
   return path.posix.normalize(joined).replace(/^(\.\.\/)+/, "")
 }
 
+function walkGalleryElements(
+  nodes: Array<RootContent | ElementContent>,
+  visitor: (el: Element) => void,
+): void {
+  for (const node of nodes) {
+    if (node.type !== "element") continue
+    visitor(node)
+    if (Array.isArray(node.children) && node.children.length > 0) {
+      walkGalleryElements(node.children, visitor)
+    }
+  }
+}
+
+/** Applies `--portrait-pos` and `data-portrait-pos` to gallery `<img>` nodes with position parameters. */
+export function applyGalleryPortraitPositions(tree: Root): void {
+  walkGalleryElements(tree.children, (el) => {
+    if (!el.properties) return
+
+    if (el.tagName === "span" && getClasses(el).includes("internal-embed")) {
+      const spanAlt = typeof el.properties.alt === "string" ? el.properties.alt : ""
+      const spanSrc = typeof el.properties.src === "string" ? el.properties.src : ""
+      if (spanAlt && spanAlt !== spanSrc) {
+        const parsed = parsePortraitPosition(spanAlt)
+        if (parsed) {
+          el.properties.alt = parsed.cleanAlt
+        }
+      }
+      return
+    }
+
+    if (el.tagName !== "img") return
+    if (typeof el.properties["data-portrait-pos"] === "string") return
+
+    const rawAlt =
+      typeof el.properties.alt === "string"
+        ? el.properties.alt
+        : typeof el.properties["data-alt"] === "string"
+          ? el.properties["data-alt"]
+          : ""
+    if (!rawAlt) return
+
+    const parsed = parsePortraitPosition(rawAlt)
+    if (!parsed) return
+
+    const existingStyle = typeof el.properties.style === "string" ? el.properties.style.trim() : ""
+    const posRule = `--portrait-pos: ${parsed.objectPosition};`
+    el.properties.style = existingStyle
+      ? `${existingStyle.replace(/;?\s*$/, ";")} ${posRule}`
+      : posRule
+    el.properties["data-portrait-pos"] = parsed.objectPosition
+    el.properties.alt = parsed.cleanAlt
+    if ("data-alt" in el.properties) {
+      el.properties["data-alt"] = parsed.cleanAlt
+    }
+  })
+}
+
 export function extractCharactersFromGallery(
   tree: Root,
   pageSlug: string,
   isPC: boolean,
   aliasesByHeading: Map<string, string[]> = new Map(),
 ): CharacterEntry[] {
+  applyGalleryPortraitPositions(tree)
   const entries: CharacterEntry[] = []
   const topElements = tree.children.filter(isElement)
 
@@ -300,6 +480,7 @@ export function extractCharactersFromGallery(
     const match = buildMatchPattern(cleanName, aliases)
 
     let img = ""
+    let imgPos = ""
     const roleParts: string[] = []
     let hasStrikeInBody = false
 
@@ -311,6 +492,10 @@ export function extractCharactersFromGallery(
         const src = typeof imgEl?.properties?.src === "string" ? imgEl.properties.src : ""
         if (src) {
           img = normalizeRootAssetUrl(pageSlug, src)
+          imgPos =
+            typeof imgEl?.properties?.["data-portrait-pos"] === "string"
+              ? imgEl.properties["data-portrait-pos"]
+              : ""
         }
       }
       const text = hastText(block, true).trim()
@@ -340,6 +525,7 @@ export function extractCharactersFromGallery(
         name: cleanName,
         role,
         img,
+        ...(imgPos ? { imgPos } : {}),
         isDead,
         match,
         mentions: [],
@@ -454,6 +640,7 @@ function getCssClassList(fm: Record<string, unknown> | undefined): string[] {
 
 /** Transforms gallery headings and portraits in HAST into `.npc-grid` / `.npc-card` layout. */
 export function transformCharacterGalleryTree(tree: Root, isPC: boolean): void {
+  applyGalleryPortraitPositions(tree)
   const topElements = tree.children.filter(isElement)
   const newChildren: RootContent[] = []
   let currentGrid: Element | null = null
@@ -799,7 +986,7 @@ const characterGalleryCSS = `
   width: 100%;
   max-height: 200px;
   object-fit: cover;
-  object-position: top center;
+  object-position: var(--portrait-pos, top center);
   border-radius: 6px;
   border: 1px solid var(--manor-gold-soft);
   display: block;
@@ -1554,6 +1741,9 @@ async function initCharacterMentionsAndRefs() {
       const img = document.createElement("img");
       img.src = base + char.img;
       img.alt = char.name;
+      if (char.imgPos) {
+        img.style.setProperty("--portrait-pos", char.imgPos);
+      }
       img.addEventListener("load", () => {
         if (cardState.activeAnchor === refEl && cardPop.classList.contains("is-open") && refEl.isConnected) {
           positionFloatingNear(cardPop, refEl.getBoundingClientRect(), "above-below");

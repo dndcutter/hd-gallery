@@ -2,12 +2,15 @@ import assert from "node:assert/strict"
 import { describe, it } from "node:test"
 import type { Element, ElementContent, Root } from "hast"
 import {
+  applyGalleryPortraitPositions,
   buildAliasPattern,
   buildMatchPattern,
   buildPhrasePattern,
   declineToken,
   declineWord,
   extractAliasesFromMarkdown,
+  extractCharactersFromGallery,
+  parsePortraitPosition,
   transformCharacterGalleryTree,
 } from "./index"
 
@@ -138,5 +141,65 @@ describe("transformCharacterGalleryTree", () => {
 
     const restingCard = grids[1].children[0] as Element
     assert.deepEqual(restingCard.properties?.className, ["npc-card", "pc-resting"])
+  })
+
+  it("parses numeric portrait crop focal positions and applies --portrait-pos to cards, carousels, and character entries", () => {
+    assert.deepEqual(parsePortraitPosition("0%"), { objectPosition: "50% 0%", cleanAlt: "" })
+    assert.deepEqual(parsePortraitPosition("85%"), { objectPosition: "50% 85%", cleanAlt: "" })
+    assert.deepEqual(parsePortraitPosition("100%"), { objectPosition: "50% 100%", cleanAlt: "" })
+    assert.deepEqual(parsePortraitPosition("8h"), { objectPosition: "50% 80%", cleanAlt: "" })
+    assert.deepEqual(parsePortraitPosition("8.5h"), { objectPosition: "50% 85%", cleanAlt: "" })
+    assert.deepEqual(parsePortraitPosition("10h"), { objectPosition: "50% 100%", cleanAlt: "" })
+    assert.deepEqual(parsePortraitPosition("30% 85%"), { objectPosition: "30% 85%", cleanAlt: "" })
+    assert.deepEqual(parsePortraitPosition("3w 8h"), { objectPosition: "30% 80%", cleanAlt: "" })
+    assert.deepEqual(parsePortraitPosition("Великая тенепасть|90%"), {
+      objectPosition: "50% 90%",
+      cleanAlt: "Великая тенепасть",
+    })
+    assert.equal(parsePortraitPosition("низ"), null)
+    assert.equal(parsePortraitPosition("bottom"), null)
+    assert.equal(parsePortraitPosition("центр"), null)
+    assert.equal(parsePortraitPosition("верх"), null)
+    assert.equal(parsePortraitPosition("лево низ"), null)
+    assert.equal(parsePortraitPosition("cache/great-shadowmaw.webp"), null)
+    assert.equal(parsePortraitPosition("Портрет леди Вивесны"), null)
+    assert.equal(parsePortraitPosition("24h"), null)
+
+    const imgEl = h("img", {
+      src: "../cache/great-shadowmaw.webp",
+      alt: "90%",
+      "data-alt": "90%",
+    })
+    const tree: Root = {
+      type: "root",
+      children: [
+        h("h3", { id: "великая-тенепасть" }, [txt("Великая тенепасть")]),
+        h("p", {}, [
+          h(
+            "span",
+            {
+              className: ["internal-embed", "image-embed"],
+              src: "great-shadowmaw.png",
+              alt: "90%",
+            },
+            [h("div", { className: ["lightbox-wrapper"] }, [imgEl])],
+          ),
+        ]),
+      ],
+    }
+
+    const chars = extractCharactersFromGallery(tree, "персонажи/npc", false)
+    assert.equal(chars.length, 1)
+    assert.equal(chars[0].img, "cache/great-shadowmaw.webp")
+    assert.equal(chars[0].imgPos, "50% 90%")
+
+    // Idempotent when transformCharacterGalleryTree runs after extractCharactersFromGallery
+    applyGalleryPortraitPositions(tree)
+    transformCharacterGalleryTree(tree, false)
+
+    assert.equal(imgEl.properties?.style, "--portrait-pos: 50% 90%;")
+    assert.equal(imgEl.properties?.["data-portrait-pos"], "50% 90%")
+    assert.equal(imgEl.properties?.alt, "")
+    assert.equal(imgEl.properties?.["data-alt"], "")
   })
 })
