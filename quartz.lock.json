@@ -3,10 +3,10 @@
   "plugins": {
     "@quartz-community/obsidian-plugin-excalidraw": {
       "source": "@quartz-community/obsidian-plugin-excalidraw",
-      "version": "1.1.4",
-      "integrity": "sha512-eYchqgu+yzin0ybp3ssP+B7xFvhhb0z+yfMoF/BGctIFCaD+2ZOSuaiiSxJZRcSPmwx9HOVBz7KQKYA1GwpT2A==",
-      "resolved": "https://registry.npmjs.org/@quartz-community/obsidian-plugin-excalidraw/-/obsidian-plugin-excalidraw-1.1.4.tgz",
-      "installedAt": "2026-12-02T12:20:37.006Z"
+      "version": "1.2.3",
+      "integrity": "sha512-cDk5zfpnPahjJrmR7w83i7XLzPVHeveGIcYeGGVnR19Vp0P82hptdz5rJmZ7Ja+FhNWXj8Zu46h2JrFp8YYFjQ==",
+      "resolved": "https://registry.npmjs.org/@quartz-community/obsidian-plugin-excalidraw/-/obsidian-plugin-excalidraw-1.2.3.tgz",
+      "installedAt": "2026-12-25T08:31:41.235Z"
     },
     "quartz-image-zoom": {
       "source": "github:DreamCutter28/quartz-image-zoom",
@@ -17,8 +17,8 @@
     "table-of-contents": {
       "source": "github:quartz-community/table-of-contents",
       "resolved": "https://github.com/quartz-community/table-of-contents.git",
-      "commit": "0b13fecf6d28d72c74330bf95ede37881ce2841f",
-      "installedAt": "2026-12-02T13:19:14.782Z"
+      "commit": "42e9069debaec243398484a0f037f930052ccf2e",
+      "installedAt": "2026-12-25T08:31:42.873Z"
     },
     "table-of-contents-mobile": {
       "source": {
@@ -26,8 +26,8 @@
         "name": "table-of-contents-mobile"
       },
       "resolved": "https://github.com/quartz-community/table-of-contents.git",
-      "commit": "0b13fecf6d28d72c74330bf95ede37881ce2841f",
-      "installedAt": "2026-12-02T13:12:40.514Z"
+      "commit": "42e9069debaec243398484a0f037f930052ccf2e",
+      "installedAt": "2026-12-25T08:31:42.825Z"
     }
   }
 }
