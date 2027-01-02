@@ -608,7 +608,19 @@ function addClasses(el: Element, ...toAdd: string[]): void {
   el.properties = { ...(el.properties || {}), className: merged }
 }
 
-function trimTrailingBreaksAndSpace(el: Element): void {
+function trimEdgeBreaksAndSpace(el: Element): void {
+  while (el.children.length > 0) {
+    const first = el.children[0]
+    if (first.type === "text" && first.value.trim() === "") {
+      el.children.shift()
+      continue
+    }
+    if (first.type === "element" && first.tagName === "br") {
+      el.children.shift()
+      continue
+    }
+    break
+  }
   while (el.children.length > 0) {
     const last = el.children[el.children.length - 1]
     if (last.type === "text" && last.value.trim() === "") {
@@ -648,7 +660,7 @@ function extractImagesAndClean(node: ElementContent, outImages: Element[]): Elem
   }
 
   if (node.tagName === "p") {
-    trimTrailingBreaksAndSpace(node)
+    trimEdgeBreaksAndSpace(node)
   }
 
   return node
@@ -768,7 +780,7 @@ export function transformCharacterGalleryTree(tree: Root, isPC: boolean): void {
       const paragraphs = collectParagraphs(sibling)
       if (paragraphs.length > 0) {
         for (const p of paragraphs) {
-          trimTrailingBreaksAndSpace(p)
+          trimEdgeBreaksAndSpace(p)
           if (hastText(p, true).trim().length > 0) {
             p.properties = { ...(p.properties || {}), className: ["npc-desc"] }
             descEls.push(p)

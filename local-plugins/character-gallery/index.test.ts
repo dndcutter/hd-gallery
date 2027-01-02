@@ -318,4 +318,41 @@ describe("transformCharacterGalleryTree", () => {
     assert.equal(imgEl.properties?.alt, "")
     assert.equal(imgEl.properties?.["data-alt"], "")
   })
+
+  it("trims leading and trailing <br> and whitespace from .npc-desc while preserving interior <br>", () => {
+    const tree: Root = {
+      type: "root",
+      children: [
+        h("h3", { id: "теневой-клык" }, [txt("Теневой клык")]),
+        h("p", {}, [
+          txt("\n"),
+          h("br"),
+          txt("\n"),
+          h("em", {}, [txt("Свирепый теневой зверь")]),
+          h("br"),
+          txt("Вторая строка"),
+          txt("\n"),
+          h("br"),
+          txt("\n"),
+          h("img", { src: "../cache/shadowtusk.webp", alt: "40%" }),
+        ]),
+      ],
+    }
+
+    transformCharacterGalleryTree(tree, false)
+    const grid = tree.children[0] as Element
+    const card = grid.children[0] as Element
+    const desc = card.children.find(
+      (c): c is Element =>
+        c.type === "element" &&
+        c.tagName === "p" &&
+        Array.isArray(c.properties?.className) &&
+        c.properties.className.includes("npc-desc"),
+    )
+    assert.ok(desc)
+    assert.equal(desc.children.length, 3)
+    assert.equal((desc.children[0] as Element).tagName, "em")
+    assert.equal((desc.children[1] as Element).tagName, "br")
+    assert.deepEqual(desc.children[2], txt("Вторая строка"))
+  })
 })
