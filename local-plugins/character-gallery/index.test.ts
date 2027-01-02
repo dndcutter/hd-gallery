@@ -10,6 +10,7 @@ import {
   declineWord,
   extractAliasesFromMarkdown,
   extractCharactersFromGallery,
+  extractMatchDirectivesFromMarkdown,
   parsePortraitPosition,
   transformCharacterGalleryTree,
 } from "./index"
@@ -81,6 +82,121 @@ describe("character-gallery inflections & patterns", () => {
 
     const pcAliases = extractAliasesFromMarkdown(md, true)
     assert.deepEqual(pcAliases.get("отис"), ["Часовой"])
+  })
+
+  it("requires full inflected phrase when requireAllWords is true without matching standalone 'теневой'", () => {
+    const match = buildMatchPattern("Теневой клык", [], { requireAllWords: true })
+    assert.ok(match)
+    const re = new RegExp(`(?<![\\p{L}\\p{N}_])(?:${match})(?![\\p{L}\\p{N}_])`, "iu")
+
+    for (const phrase of [
+      "Теневой клык",
+      "теневому клыку",
+      "теневого клыка",
+      "теневым клыком",
+      "теневом клыке",
+      "теневые клыки",
+      "теневых клыков",
+      "теневым клыкам",
+      "теневыми клыками",
+      "теневых клыках",
+    ]) {
+      assert.ok(re.test(phrase), `expected match for "${phrase}"`)
+    }
+
+    for (const nonMatch of [
+      "теневой",
+      "Теневом Поместье",
+      "теневого",
+      "теневому",
+      "теневой зверь",
+      "клык",
+      "клыку",
+    ]) {
+      assert.equal(re.test(nonMatch), false, `expected no match for "${nonMatch}"`)
+    }
+  })
+
+  it("extracts match directives and aliases from %%...%% comments while skipping code blocks", () => {
+    const md = [
+      "### Теневой клык",
+      "%% match: full %%",
+      "",
+      "### Стража дома",
+      "%% full-match %%",
+      "%% aliases: Стражник %%",
+      "",
+      "### Безымянный дух",
+      "%% match: off %%",
+      "",
+      "### Другой дух",
+      "%% no-match %%",
+      "",
+      "```md",
+      "### Фейковый",
+      "%% match: full %%",
+      "```",
+    ].join("\n")
+
+    const directives = extractMatchDirectivesFromMarkdown(md, false)
+    assert.deepEqual(directives.get("теневой клык"), { aliases: [], matchMode: "full" })
+    assert.deepEqual(directives.get("стража дома"), { aliases: ["Стражник"], matchMode: "full" })
+    assert.deepEqual(directives.get("безымянный дух"), { aliases: [], matchMode: "off" })
+    assert.deepEqual(directives.get("другой дух"), { aliases: [], matchMode: "off" })
+    assert.equal(directives.has("фейковый"), false)
+  })
+
+  it("keeps person name matching intact and avoids matching 'якобы'", () => {
+    const match = buildMatchPattern("Якоб Ольхпад")
+    assert.ok(match)
+    const re = new RegExp(`(?<![\\p{L}\\p{N}_])(?:${match})(?![\\p{L}\\p{N}_])`, "iu")
+
+    assert.ok(re.test("Якоб"))
+    assert.ok(re.test("Якобу"))
+    assert.ok(re.test("Якобом"))
+    assert.equal(re.test("якобы"), false)
+  })
+
+  it("applies match directives per entry while keeping unmarked creatures with surnames matching by first name", () => {
+    const md = [
+      "## Существа",
+      "### Арвен Тень",
+      "### Теневой клык",
+      "%% match: full %%",
+      "### Скрытый",
+      "%% match: off %%",
+    ].join("\n")
+
+    const tree: Root = {
+      type: "root",
+      children: [
+        h("h1", { id: "поместье-теней" }, [txt("Поместье Теней")]),
+        h("h2", { id: "существа" }, [txt("Существа")]),
+        h("h3", { id: "арвен-тень" }, [txt("Арвен Тень")]),
+        h("h3", { id: "теневой-клык" }, [txt("Теневой клык")]),
+        h("h3", { id: "скрытый" }, [txt("Скрытый")]),
+      ],
+    }
+
+    const directives = extractMatchDirectivesFromMarkdown(md, false)
+    const chars = extractCharactersFromGallery(tree, "персонажи/npc", false, directives)
+    const byName = new Map(
+      chars.map((c) => [
+        c.name,
+        new RegExp(`(?<![\\p{L}\\p{N}_])(?:${c.match})(?![\\p{L}\\p{N}_])`, "iu"),
+      ]),
+    )
+
+    // Unmarked creature with surname still matches by first name
+    assert.ok(byName.get("Арвен Тень")!.test("Арвену"))
+
+    // Entry with %% match: full %% requires the full inflected phrase
+    assert.ok(byName.get("Теневой клык")!.test("теневому клыку"))
+    assert.equal(byName.get("Теневой клык")!.test("Теневом Поместье"), false)
+    assert.equal(byName.get("Теневой клык")!.test("теневой"), false)
+
+    // Entry with %% match: off %% is omitted from auto-mentions
+    assert.equal(byName.has("Скрытый"), false)
   })
 })
 

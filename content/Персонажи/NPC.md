@@ -116,6 +116,7 @@ cssclasses:
 ![[boneless-dancer.png]]
 
 ### Теневой клык
+%% match: full %%
 *Свирепый теневой зверь*
 ![[shadowtusk.png|40%]]
 

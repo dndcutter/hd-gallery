@@ -152,7 +152,7 @@ export function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 }
 
-export function declineWord(word: string): string {
+export function declineWord(word: string, includePlural = false): string {
   if (word.length < 3) return escapeRegExp(word)
 
   if (word.endsWith("ия")) {
@@ -162,6 +162,9 @@ export function declineWord(word: string): string {
     const prev = word.slice(-2, -1)
     const endings = /[гкхжшчщ]/.test(prev) ? "а|и|е|у|ой|ою" : "а|ы|е|у|ой|ою"
     return `${escapeRegExp(word.slice(0, -1))}(?:${endings})`
+  }
+  if (includePlural && word.endsWith("ая") && word.length >= 4) {
+    return `${escapeRegExp(word.slice(0, -2))}(?:ая|ой|ую|ою|ые|ых|ым|ыми|ие|их|им|ими)`
   }
   if (word.endsWith("я")) {
     return `${escapeRegExp(word.slice(0, -1))}(?:я|и|е|ю|ей|ёй)`
@@ -173,7 +176,10 @@ export function declineWord(word: string): string {
     return `${escapeRegExp(word.slice(0, -2))}(?:ей|ея|ею|еем|ее)`
   }
   if (word.endsWith("ой")) {
-    return `${escapeRegExp(word.slice(0, -2))}(?:ой|оя|ою|оем|ое|ого|ому|ым|ом)`
+    const endings = includePlural
+      ? "ой|оя|ою|оем|ое|ого|ому|ым|ом|ые|ых|ыми"
+      : "ой|оя|ою|оем|ое|ого|ому|ым|ом"
+    return `${escapeRegExp(word.slice(0, -2))}(?:${endings})`
   }
   if (word.endsWith("й")) {
     return `${escapeRegExp(word.slice(0, -1))}(?:й|я|ю|ем|ём|е)`
@@ -184,18 +190,26 @@ export function declineWord(word: string): string {
   if (word.endsWith("ец") && word.length >= 4) {
     return `${escapeRegExp(word.slice(0, -2))}(?:ец|еца|ецу|ецом|еце|ца|цу|цом|це)`
   }
+  if (includePlural && word.endsWith("ые") && word.length >= 4) {
+    return `${escapeRegExp(word.slice(0, -2))}(?:ые|ых|ым|ыми|ый|ого|ому|ом|ая|ой|ую|ое)`
+  }
+  if (includePlural && word.endsWith("ы") && word.length >= 4) {
+    return `${escapeRegExp(word.slice(0, -1))}(?:ы|ов|ам|ами|ах|а|у|ом|е)?`
+  }
   if (/[оеиуюэы]$/.test(word)) {
     return escapeRegExp(word)
   }
-  return `${escapeRegExp(word)}(?:а|у|ом|ём|е)?`
+  return includePlural
+    ? `${escapeRegExp(word)}(?:а|у|ом|ём|е|ы|и|ов|ев|ам|ами|ах)?`
+    : `${escapeRegExp(word)}(?:а|у|ом|ём|е)?`
 }
 
-export function declineToken(token: string): string {
+export function declineToken(token: string, includePlural = false): string {
   const hyphenParts = token.split("-").filter(Boolean)
-  if (hyphenParts.length <= 1) return declineWord(token)
-  let pattern = declineWord(hyphenParts[0])
+  if (hyphenParts.length <= 1) return declineWord(token, includePlural)
+  let pattern = declineWord(hyphenParts[0], includePlural)
   for (let i = hyphenParts.length - 1; i >= 1; i--) {
-    const partPattern = declineWord(hyphenParts[i])
+    const partPattern = declineWord(hyphenParts[i], includePlural)
     if (i === hyphenParts.length - 1) {
       pattern = `${pattern}(?:-${partPattern})?`
     } else {
@@ -211,7 +225,7 @@ function buildOptionalChain(tokens: string[]): string {
   return `(?:\\s+${declineToken(head)}${buildOptionalChain(tail)})?`
 }
 
-export function buildPhrasePattern(phrase: string): string | null {
+export function buildPhrasePattern(phrase: string, requireAllWords = false): string | null {
   const headPart = phrase.split(",")[0]?.trim() ?? ""
   const words = headPart
     .toLowerCase()
@@ -221,6 +235,10 @@ export function buildPhrasePattern(phrase: string): string | null {
 
   if (words.length === 0) return null
   if (words[0].length < 3 && words.length === 1) return null
+
+  if (requireAllWords && words.length >= 2) {
+    return words.map((w) => (w.length < 3 ? escapeRegExp(w) : declineToken(w, true))).join("\\s+")
+  }
 
   if (words[0].length < 3 && words.length >= 2) {
     return `${escapeRegExp(words[0])}\\s+${declineToken(words[1])}${buildOptionalChain(words.slice(2))}`
@@ -238,13 +256,18 @@ export function buildAliasPattern(rawAlias: string): string | null {
   return buildPhrasePattern(trimmed)
 }
 
-export function buildMatchPattern(rawName: string, aliases: string[] = []): string | null {
+export function buildMatchPattern(
+  rawName: string,
+  aliases: string[] = [],
+  options: { requireAllWords?: boolean } = {},
+): string | null {
   const clean = rawName.replace(/~~/g, "").replace(/💀/g, "").trim()
   const lower = clean.toLowerCase()
   if (!lower || GENERIC_CATEGORY_NAMES.has(lower)) return null
 
+  const requireAllWords = Boolean(options.requireAllWords)
   const patterns: string[] = []
-  const primary = buildPhrasePattern(clean)
+  const primary = buildPhrasePattern(clean, requireAllWords)
   if (primary) patterns.push(primary)
 
   for (const alias of aliases) {
@@ -268,8 +291,18 @@ function normalizeHeadingKey(raw: string): string {
     .toLowerCase()
 }
 
-export function extractAliasesFromMarkdown(rawMd: string, isPC: boolean): Map<string, string[]> {
-  const map = new Map<string, string[]>()
+export type CharacterMatchMode = "full" | "off"
+
+export interface CharacterMatchDirectives {
+  aliases: string[]
+  matchMode?: CharacterMatchMode
+}
+
+export function extractMatchDirectivesFromMarkdown(
+  rawMd: string,
+  isPC: boolean,
+): Map<string, CharacterMatchDirectives> {
+  const map = new Map<string, CharacterMatchDirectives>()
   const lines = rawMd.split(/\r?\n/)
   let inCodeBlock = false
   let currentKey = ""
@@ -296,22 +329,51 @@ export function extractAliasesFromMarkdown(rawMd: string, isPC: boolean): Map<st
 
     for (const commentMatch of line.matchAll(/%%([\s\S]*?)%%/g)) {
       const body = commentMatch[1]
-      const aliasField = body.match(/aliases?\s*:\s*(.+)/i)
-      if (!aliasField) continue
+      const trimmed = body.trim()
+      const existing = map.get(currentKey) ?? { aliases: [] }
+      let changed = false
 
-      const items = aliasField[1]
-        .split(/[,;]/)
-        .map((s) => s.trim())
-        .filter(Boolean)
-      if (items.length > 0) {
-        const existing = map.get(currentKey) ?? []
-        existing.push(...items)
+      const matchField = body.match(/match\s*:\s*(full|off|none)\b/i)
+      if (matchField) {
+        existing.matchMode = matchField[1].toLowerCase() === "full" ? "full" : "off"
+        changed = true
+      } else if (/^full-match$/i.test(trimmed)) {
+        existing.matchMode = "full"
+        changed = true
+      } else if (/^no-match$/i.test(trimmed)) {
+        existing.matchMode = "off"
+        changed = true
+      }
+
+      const aliasField = body.match(/aliases?\s*:\s*(.+)/i)
+      if (aliasField) {
+        const items = aliasField[1]
+          .split(/[,;]/)
+          .map((s) => s.trim())
+          .filter(Boolean)
+        if (items.length > 0) {
+          existing.aliases.push(...items)
+          changed = true
+        }
+      }
+
+      if (changed) {
         map.set(currentKey, existing)
       }
     }
   }
 
   return map
+}
+
+export function extractAliasesFromMarkdown(rawMd: string, isPC: boolean): Map<string, string[]> {
+  const aliasesMap = new Map<string, string[]>()
+  for (const [key, directive] of extractMatchDirectivesFromMarkdown(rawMd, isPC)) {
+    if (directive.aliases.length > 0) {
+      aliasesMap.set(key, directive.aliases)
+    }
+  }
+  return aliasesMap
 }
 
 function isElement(node: RootContent | Root): node is Element {
@@ -460,7 +522,7 @@ export function extractCharactersFromGallery(
   tree: Root,
   pageSlug: string,
   isPC: boolean,
-  aliasesByHeading: Map<string, string[]> = new Map(),
+  directivesByHeading: Map<string, CharacterMatchDirectives | string[]> = new Map(),
 ): CharacterEntry[] {
   applyGalleryPortraitPositions(tree)
   const entries: CharacterEntry[] = []
@@ -476,8 +538,13 @@ export function extractCharactersFromGallery(
     const rawName = hastText(h).trim()
     const cleanName = rawName.replace(/~~/g, "").trim()
     if (!cleanName) continue
-    const aliases = aliasesByHeading.get(normalizeHeadingKey(cleanName)) ?? []
-    const match = buildMatchPattern(cleanName, aliases)
+    const rawDirective = directivesByHeading.get(normalizeHeadingKey(cleanName))
+    const aliases = Array.isArray(rawDirective) ? rawDirective : (rawDirective?.aliases ?? [])
+    const matchMode = Array.isArray(rawDirective) ? undefined : rawDirective?.matchMode
+    const match =
+      matchMode === "off"
+        ? null
+        : buildMatchPattern(cleanName, aliases, { requireAllWords: matchMode === "full" })
 
     let img = ""
     let imgPos = ""
@@ -861,19 +928,21 @@ export const CharacterGalleryEmitter: QuartzEmitterPlugin = () => {
         continue
       }
 
-      let aliasesByHeading = new Map<string, string[]>()
+      let directivesByHeading = new Map<string, CharacterMatchDirectives>()
       const filePath = typeof vfile.data?.filePath === "string" ? vfile.data.filePath : ""
       if (filePath) {
         try {
           const rawMd = fs.readFileSync(filePath, "utf8")
-          aliasesByHeading = extractAliasesFromMarkdown(rawMd, isPc)
+          directivesByHeading = extractMatchDirectivesFromMarkdown(rawMd, isPc)
         } catch {
           // Ignore unreadable paths; decline name from heading alone
         }
       }
 
       const slug = simplifySlug(vfile.data.slug as FullSlug)
-      characters.push(...extractCharactersFromGallery(tree as Root, slug, isPc, aliasesByHeading))
+      characters.push(
+        ...extractCharactersFromGallery(tree as Root, slug, isPc, directivesByHeading),
+      )
     }
 
     const compiled = characters.map((char) => ({
@@ -1941,12 +2010,12 @@ export const CharacterGallery: QuartzTransformerPlugin = () => {
           const isPc = cssList.includes("pc-gallery")
           if (!isNpc && !isPc) return
 
-          let aliasesByHeading = new Map<string, string[]>()
+          let directivesByHeading = new Map<string, CharacterMatchDirectives>()
           const filePath = typeof file.data?.filePath === "string" ? file.data.filePath : ""
           if (filePath) {
             try {
               const rawMd = fs.readFileSync(filePath, "utf8")
-              aliasesByHeading = extractAliasesFromMarkdown(rawMd, isPc)
+              directivesByHeading = extractMatchDirectivesFromMarkdown(rawMd, isPc)
             } catch {
               // Ignore unreadable paths; decline name from heading alone
             }
@@ -1958,7 +2027,7 @@ export const CharacterGallery: QuartzTransformerPlugin = () => {
             tree,
             slug,
             isPc,
-            aliasesByHeading,
+            directivesByHeading,
           )
           transformCharacterGalleryTree(tree, isPc)
         },
